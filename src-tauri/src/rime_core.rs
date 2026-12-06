@@ -150,11 +150,7 @@ pub fn system_info() -> SystemInfo {
 }
 
 #[allow(dead_code)]
-pub fn execute_update<F>(
-    action: Action,
-    target_dir: String,
-    on_progress: F,
-) -> Result<(), String>
+pub fn execute_update<F>(action: Action, target_dir: String, on_progress: F) -> Result<(), String>
 where
     F: FnMut(UpdateProgress),
 {
@@ -589,7 +585,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("Rime");
         std::fs::create_dir_all(target.join("dicts")).unwrap();
-        std::fs::write(target.join("dicts/custom_simple.dict.yaml"), b"user-phrases").unwrap();
+        std::fs::write(
+            target.join("dicts/custom_simple.dict.yaml"),
+            b"user-phrases",
+        )
+        .unwrap();
         std::fs::write(target.join("dicts/rime_mint.base.dict.yaml"), b"old-base").unwrap();
 
         let archive = build_test_zip(&[
@@ -616,7 +616,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("Rime");
         std::fs::create_dir_all(target.join("dicts")).unwrap();
-        std::fs::write(target.join("dicts/custom_simple.dict.yaml"), b"user-phrases").unwrap();
+        std::fs::write(
+            target.join("dicts/custom_simple.dict.yaml"),
+            b"user-phrases",
+        )
+        .unwrap();
 
         let archive = build_test_zip(&[
             ("default.yaml", b"new-default"),
@@ -649,7 +653,10 @@ mod tests {
             normalize_preserve_path("  .\\dicts\\custom_simple.dict.yaml  ").as_deref(),
             Some("dicts/custom_simple.dict.yaml")
         );
-        assert_eq!(normalize_preserve_path("/Users/demo/Rime/dicts/a.yaml"), None);
+        assert_eq!(
+            normalize_preserve_path("/Users/demo/Rime/dicts/a.yaml"),
+            None
+        );
         assert_eq!(normalize_preserve_path("\\dicts\\a.yaml"), None);
         assert_eq!(normalize_preserve_path("../secret.yaml"), None);
         assert_eq!(normalize_preserve_path("C:/Users/test.yaml"), None);
