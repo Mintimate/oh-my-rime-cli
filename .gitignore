@@ -25,3 +25,13 @@ dist/
 *.rpm
 .cnb-release-assets/
 .github-release.json
+
+# Local cache & temporary outputs
+.cache/
+build/
+frontend/
+*.out
+
+# Agent skills
+.agents/
+skills-lock.json

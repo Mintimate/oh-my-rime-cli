@@ -1,6 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Download, RefreshCw, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Download,
+  Info,
+  LoaderCircle,
+  RefreshCw,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type CheckResult = {
@@ -14,6 +25,13 @@ type UpdateEvent =
   | { event: "started"; data: { contentLength: number | null } }
   | { event: "progress"; data: { chunkLength: number } }
   | { event: "finished" };
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
 
 export function AppUpdate({
   currentVersion,
@@ -103,8 +121,13 @@ export function AppUpdate({
   }, []);
 
   useEffect(() => {
-    if (open) dialog.current?.showModal();
-    else dialog.current?.close();
+    const el = dialog.current;
+    if (!el) return;
+    if (open) {
+      if (!el.open) el.showModal();
+    } else if (el.open) {
+      el.close();
+    }
   }, [open]);
 
   async function install() {
@@ -149,90 +172,215 @@ export function AppUpdate({
         ref={dialog}
         className="app-update-dialog"
         aria-labelledby="app-update-title"
+        onClick={(event) => {
+          if (event.target === dialog.current && !installing) setOpen(false);
+        }}
         onCancel={(event) => {
           if (installing) event.preventDefault();
           else setOpen(false);
         }}
       >
         <div className="app-update-heading">
-          <div>
-            <h2 id="app-update-title">应用更新</h2>
-            <p>当前版本 v{currentVersion} · OMR</p>
+          <div className="app-update-title-group">
+            <span className="app-update-badge-icon" aria-hidden="true">
+              <Sparkles size={18} />
+            </span>
+            <div>
+              <h2 id="app-update-title">应用更新</h2>
+              <div className="app-update-version-meta">
+                <span>当前版本</span>
+                <span className="app-version-pill">v{currentVersion}</span>
+              </div>
+            </div>
           </div>
           <button
+            type="button"
             className="icon-button"
             aria-label="关闭更新窗口"
             disabled={installing}
             onClick={() => setOpen(false)}
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
+
         <label className="update-channel">
-          <input
-            type="checkbox"
-            checked={includePrerelease}
-            disabled={checking || installing}
-            onChange={(event) => {
-              setIncludePrerelease(event.target.checked);
-              setResult(null);
-              setError("");
-            }}
-          />
-          接收测试版
+          <span className="update-channel-copy">
+            <strong>接收测试版</strong>
+            <small>开启后会检查包含预发布（prerelease）的测试版本</small>
+          </span>
+          <span className="toggle-switch">
+            <input
+              type="checkbox"
+              checked={includePrerelease}
+              disabled={checking || installing}
+              onChange={(event) => {
+                setIncludePrerelease(event.target.checked);
+                setResult(null);
+                setError("");
+              }}
+            />
+            <span className="toggle-track" aria-hidden="true" />
+          </span>
         </label>
+
         <div className="app-update-message" role="status">
-          {checking && <p>正在检查新版本…</p>}
-          {result?.status === "upToDate" && <p>当前已是最新版本。</p>}
-          {result?.status === "noRelease" && (
-            <p>当前渠道还没有可用的应用更新。</p>
+          {checking && (
+            <div className="app-update-status is-checking">
+              <span className="status-icon" aria-hidden="true">
+                <LoaderCircle size={18} className="spin" />
+              </span>
+              <div className="status-copy">
+                <strong>正在检查新版本…</strong>
+                <p>
+                  正在获取{includePrerelease ? "测试版" : "稳定版"}
+                  渠道的发布信息
+                </p>
+              </div>
+            </div>
           )}
-          {result?.status === "unsupported" && (
-            <p>开发模式不安装应用更新，请使用安装包检查。</p>
+
+          {!checking && result?.status === "upToDate" && (
+            <div className="app-update-status is-success">
+              <span className="status-icon" aria-hidden="true">
+                <CheckCircle2 size={18} />
+              </span>
+              <div className="status-copy">
+                <strong>当前已是最新版本</strong>
+                <p>
+                  v{currentVersion} 已是
+                  {includePrerelease ? "测试版" : "稳定版"}渠道最新发行版
+                </p>
+              </div>
+            </div>
           )}
-          {available && (
-            <>
-              <h3>新版本 v{result.version}</h3>
+
+          {!checking && result?.status === "noRelease" && (
+            <div className="app-update-status is-neutral">
+              <span className="status-icon" aria-hidden="true">
+                <Info size={18} />
+              </span>
+              <div className="status-copy">
+                <strong>暂无可用更新</strong>
+                <p>当前渠道还没有发布可用的应用更新包。</p>
+              </div>
+            </div>
+          )}
+
+          {!checking && result?.status === "unsupported" && (
+            <div className="app-update-status is-warning">
+              <span className="status-icon" aria-hidden="true">
+                <Terminal size={18} />
+              </span>
+              <div className="status-copy">
+                <strong>开发模式不支持应用内更新</strong>
+                <p>请使用正式安装包检查并安装应用更新。</p>
+              </div>
+            </div>
+          )}
+
+          {!checking && available && (
+            <div className="app-update-release">
+              <div className="app-update-release-header">
+                <div className="app-update-release-title">
+                  <span className="release-dot" aria-hidden="true" />
+                  <h3>发现新版本</h3>
+                </div>
+                <div className="app-version-diff">
+                  <span className="app-version-pill">v{currentVersion}</span>
+                  <ArrowRight size={12} aria-hidden="true" />
+                  <span className="app-version-pill is-new">
+                    v{result.version}
+                  </span>
+                </div>
+              </div>
               <pre className="app-release-notes">
                 {result.body || "此版本暂无更新说明。"}
               </pre>
-            </>
+            </div>
           )}
+
           {installing && (
             <div className="app-download-progress">
-              <progress max={100} value={percentage} />
-              <p>
-                {progress.finished
-                  ? "正在验证并安装，完成后将重新启动…"
-                  : `正在下载更新${percentage === undefined ? "…" : ` ${percentage.toFixed(0)}%`}`}
-              </p>
+              <div className="app-download-header">
+                <span>
+                  {progress.finished
+                    ? "正在验证并安装，完成后将重新启动…"
+                    : "正在下载更新包…"}
+                </span>
+                <strong>
+                  {progress.finished
+                    ? "100%"
+                    : percentage === undefined
+                      ? "下载中"
+                      : `${percentage.toFixed(0)}%`}
+                </strong>
+              </div>
+              <div
+                className={`app-progress-track${!progress.finished && percentage === undefined ? " is-indeterminate" : ""}`}
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={
+                  progress.finished
+                    ? 100
+                    : percentage === undefined
+                      ? undefined
+                      : Math.round(percentage)
+                }
+              >
+                <span
+                  style={{
+                    width: progress.finished
+                      ? "100%"
+                      : percentage === undefined
+                        ? "38%"
+                        : `${percentage}%`,
+                  }}
+                />
+              </div>
+              {progress.total > 0 && !progress.finished && (
+                <p className="app-download-bytes">
+                  {formatBytes(progress.downloaded)} /{" "}
+                  {formatBytes(progress.total)}
+                </p>
+              )}
             </div>
           )}
         </div>
+
         {error && (
-          <p className="app-update-error" role="alert">
-            {error}
-          </p>
+          <div className="app-update-error" role="alert">
+            <AlertCircle size={15} aria-hidden="true" />
+            <span>{error}</span>
+          </div>
         )}
+
         {available && !installing && (
           <p className="app-update-hint">
-            安装完成后会重新启动应用。
-            {rimeRunning
-              ? "请先等待 Rime 更新任务完成。"
-              : "请保存其他未完成的操作。"}
+            <Info size={13} aria-hidden="true" />
+            <span>
+              安装完成后会重新启动应用。
+              {rimeRunning
+                ? "请先等待 Rime 更新任务完成。"
+                : "请保存其他未完成的操作。"}
+            </span>
           </p>
         )}
+
         <div className="app-update-actions">
           <button
-            className="ghost-button"
+            type="button"
+            className="ghost-button app-update-recheck"
             disabled={checking || installing}
             onClick={() => void checkUpdate()}
           >
-            <RefreshCw size={14} />
+            <RefreshCw size={13} className={checking ? "spin" : undefined} />
             重新检查
           </button>
           {available && (
             <button
+              type="button"
               className="install-update-button"
               disabled={checking || installing || rimeRunning}
               onClick={() => void install()}
