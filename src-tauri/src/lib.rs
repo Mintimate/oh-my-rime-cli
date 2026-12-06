@@ -18,12 +18,18 @@ fn get_system_info() -> SystemInfo {
 }
 
 #[tauri::command]
+fn get_default_preserve_files() -> Vec<String> {
+    rime_core::default_preserve_files()
+}
+
+#[tauri::command]
 async fn execute_update(
     app: AppHandle,
     state: tauri::State<'_, app_update::AppUpdateState>,
     action: String,
     target_dir: String,
     custom_url: Option<String>,
+    preserve_files: Option<Vec<String>>,
 ) -> Result<UpdateResult, String> {
     let _task = state
         .task_gate
@@ -43,10 +49,16 @@ async fn execute_update(
             })
         }
     };
+    let preserve_files = preserve_files.unwrap_or_else(rime_core::default_preserve_files);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        rime_core::execute_update(action, target_dir, |progress: UpdateProgress| {
-            let _ = app.emit("update-progress", progress);
-        })
+        rime_core::execute_update_with_preserve(
+            action,
+            target_dir,
+            &preserve_files,
+            |progress: UpdateProgress| {
+                let _ = app.emit("update-progress", progress);
+            },
+        )
     })
     .await;
     Ok(match result {
@@ -108,6 +120,7 @@ pub fn run() {
         .manage(app_update::AppUpdateState::default())
         .invoke_handler(tauri::generate_handler![
             get_system_info,
+            get_default_preserve_files,
             execute_update,
             select_directory,
             open_directory_in_manager,
