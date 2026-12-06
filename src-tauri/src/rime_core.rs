@@ -14,9 +14,66 @@ use zip::ZipArchive;
 pub const OH_MY_RIME_REPO: &str =
     "https://cnb.cool/Mintimate/rime/oh-my-rime/-/releases/download/latest/oh-my-rime.zip";
 pub const WANXIANG_GRAM: &str = "https://cnb.cool/Mintimate/rime/oh-my-rime/-/releases/download/latest/wanxiang-lts-zh-hans.gram";
+pub const DEFAULT_PRESERVE_FILES: &[&str] = &["dicts/custom_simple.dict.yaml"];
 const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const BACKUP_KEEP_COUNT: usize = 3;
+
+pub fn default_preserve_files() -> Vec<String> {
+    DEFAULT_PRESERVE_FILES
+        .iter()
+        .map(|path| (*path).to_string())
+        .collect()
+}
+
+pub fn normalize_preserve_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('#')
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+    {
+        return None;
+    }
+    let normalized = trimmed.replace('\\', "/");
+    let mut parts = Vec::new();
+    for segment in normalized.split('/') {
+        match segment {
+            "" | "." => continue,
+            ".." => return None,
+            part => {
+                if part.contains(':') {
+                    return None;
+                }
+                parts.push(part);
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+fn compile_preserve_paths(preserve_files: &[String]) -> Vec<PathBuf> {
+    let mut compiled = Vec::new();
+    for entry in preserve_files {
+        if let Some(normalized) = normalize_preserve_path(entry) {
+            let path = PathBuf::from(normalized);
+            if !compiled.contains(&path) {
+                compiled.push(path);
+            }
+        }
+    }
+    compiled
+}
+
+fn should_preserve_if_exists(relative_path: &Path, preserve_paths: &[PathBuf]) -> bool {
+    preserve_paths
+        .iter()
+        .any(|preserved| relative_path.starts_with(preserved))
+}
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -92,9 +149,22 @@ pub fn system_info() -> SystemInfo {
     }
 }
 
+#[allow(dead_code)]
 pub fn execute_update<F>(
     action: Action,
     target_dir: String,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(UpdateProgress),
+{
+    execute_update_with_preserve(action, target_dir, &default_preserve_files(), on_progress)
+}
+
+pub fn execute_update_with_preserve<F>(
+    action: Action,
+    target_dir: String,
+    preserve_files: &[String],
     mut on_progress: F,
 ) -> Result<(), String>
 where
@@ -104,6 +174,7 @@ where
     if target_dir.as_os_str().is_empty() {
         return Err("目标目录不能为空".into());
     }
+    let preserve_paths = compile_preserve_paths(preserve_files);
     let (url, kind) = match action {
         Action::Main => (OH_MY_RIME_REPO.to_string(), UpdateKind::Main),
         Action::Model => (WANXIANG_GRAM.to_string(), UpdateKind::Model),
@@ -128,7 +199,7 @@ where
         "正在创建更新前备份".into(),
     );
     let backup = create_backup(&target_dir)?;
-    let result = apply_update(&temp, &target_dir, kind, &mut on_progress);
+    let result = apply_update(&temp, &target_dir, kind, &preserve_paths, &mut on_progress);
     if let Err(error) = result {
         if let Some(backup_dir) = backup.as_ref() {
             emit(
@@ -237,6 +308,7 @@ fn apply_update<F>(
     temp: &NamedTempFile,
     target: &Path,
     kind: UpdateKind,
+    preserve_paths: &[PathBuf],
     on_progress: &mut F,
 ) -> Result<(), String>
 where
@@ -261,8 +333,7 @@ where
                     .enclosed_name()
                     .ok_or_else(|| format!("ZIP 包含不安全路径: {}", entry.name()))?
                     .to_path_buf();
-                if matches!(kind, UpdateKind::Dict) && !name.to_string_lossy().starts_with("dicts/")
-                {
+                if matches!(kind, UpdateKind::Dict) && !name.starts_with("dicts") {
                     continue;
                 }
                 if name
@@ -275,9 +346,20 @@ where
                 if extracted > MAX_EXTRACTED_BYTES {
                     return Err("解压内容超过安全大小限制".into());
                 }
-                let destination = target.join(name);
+                let destination = target.join(&name);
                 if entry.is_dir() {
                     fs::create_dir_all(&destination).map_err(|e| format!("创建目录失败: {e}"))?;
+                    continue;
+                }
+                if should_preserve_if_exists(&name, preserve_paths)
+                    && fs::symlink_metadata(&destination).is_ok()
+                {
+                    emit(
+                        on_progress,
+                        "apply",
+                        None,
+                        format!("保留已有文件 {}", destination.display()),
+                    );
                     continue;
                 }
                 if let Some(parent) = destination.parent() {
@@ -476,11 +558,102 @@ mod tests {
             writer.write_all(b"upstream").unwrap();
             writer.finish().unwrap();
         }
-        apply_update(&archive, &target, UpdateKind::Main, &mut |_| {}).unwrap();
+        let preserve = compile_preserve_paths(&default_preserve_files());
+        apply_update(&archive, &target, UpdateKind::Main, &preserve, &mut |_| {}).unwrap();
         assert_eq!(std::fs::read(target.join("default.yaml")).unwrap(), b"new");
         assert_eq!(
             std::fs::read(target.join("default.custom.yaml")).unwrap(),
             b"user"
         );
+    }
+
+    fn build_test_zip(files: &[(&str, &[u8])]) -> NamedTempFile {
+        use std::io::Write;
+        use zip::{write::SimpleFileOptions, ZipWriter};
+        let mut archive = NamedTempFile::new().unwrap();
+        {
+            let mut writer = ZipWriter::new(archive.as_file_mut());
+            for (path, content) in files {
+                writer
+                    .start_file(*path, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(content).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        archive
+    }
+
+    #[test]
+    fn dict_update_preserves_existing_custom_simple_dict() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("Rime");
+        std::fs::create_dir_all(target.join("dicts")).unwrap();
+        std::fs::write(target.join("dicts/custom_simple.dict.yaml"), b"user-phrases").unwrap();
+        std::fs::write(target.join("dicts/rime_mint.base.dict.yaml"), b"old-base").unwrap();
+
+        let archive = build_test_zip(&[
+            ("default.yaml", b"upstream-default"),
+            ("dicts/custom_simple.dict.yaml", b"template-phrases"),
+            ("dicts/rime_mint.base.dict.yaml", b"new-base"),
+        ]);
+        let preserve = compile_preserve_paths(&default_preserve_files());
+        apply_update(&archive, &target, UpdateKind::Dict, &preserve, &mut |_| {}).unwrap();
+
+        assert_eq!(
+            std::fs::read(target.join("dicts/custom_simple.dict.yaml")).unwrap(),
+            b"user-phrases"
+        );
+        assert_eq!(
+            std::fs::read(target.join("dicts/rime_mint.base.dict.yaml")).unwrap(),
+            b"new-base"
+        );
+        assert!(!target.join("default.yaml").exists());
+    }
+
+    #[test]
+    fn main_update_preserves_existing_and_writes_missing_preserve_files() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("Rime");
+        std::fs::create_dir_all(target.join("dicts")).unwrap();
+        std::fs::write(target.join("dicts/custom_simple.dict.yaml"), b"user-phrases").unwrap();
+
+        let archive = build_test_zip(&[
+            ("default.yaml", b"new-default"),
+            ("dicts/custom_simple.dict.yaml", b"template-phrases"),
+            ("custom_phrase.txt", b"template-custom"),
+        ]);
+        let preserve = compile_preserve_paths(&[
+            "dicts/custom_simple.dict.yaml".into(),
+            "custom_phrase.txt".into(),
+        ]);
+        apply_update(&archive, &target, UpdateKind::Main, &preserve, &mut |_| {}).unwrap();
+
+        assert_eq!(
+            std::fs::read(target.join("default.yaml")).unwrap(),
+            b"new-default"
+        );
+        assert_eq!(
+            std::fs::read(target.join("dicts/custom_simple.dict.yaml")).unwrap(),
+            b"user-phrases"
+        );
+        assert_eq!(
+            std::fs::read(target.join("custom_phrase.txt")).unwrap(),
+            b"template-custom"
+        );
+    }
+
+    #[test]
+    fn normalize_preserve_path_handles_slashes_and_rejects_traversal() {
+        assert_eq!(
+            normalize_preserve_path("  .\\dicts\\custom_simple.dict.yaml  ").as_deref(),
+            Some("dicts/custom_simple.dict.yaml")
+        );
+        assert_eq!(normalize_preserve_path("/Users/demo/Rime/dicts/a.yaml"), None);
+        assert_eq!(normalize_preserve_path("\\dicts\\a.yaml"), None);
+        assert_eq!(normalize_preserve_path("../secret.yaml"), None);
+        assert_eq!(normalize_preserve_path("C:/Users/test.yaml"), None);
+        assert_eq!(normalize_preserve_path("# comment"), None);
+        assert_eq!(normalize_preserve_path("   "), None);
     }
 }

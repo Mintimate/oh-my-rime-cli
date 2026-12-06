@@ -8,16 +8,22 @@ import {
   ChevronRight,
   CircleHelp,
   Copy,
+  Cpu,
   FolderOpen,
+  FolderSearch,
   History,
+  Link2,
   LoaderCircle,
   Monitor,
   Moon,
   PackageCheck,
-  Settings2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
   Sun,
   Terminal,
-  UploadCloud,
+  X,
   XCircle,
 } from "lucide-react";
 import "./styles.css";
@@ -32,6 +38,8 @@ type Action = "main" | "model" | "dict" | "custom";
 type Theme = "light" | "system" | "dark";
 
 const appIcon = new URL("../src-tauri/icons/128x128.png", import.meta.url).href;
+const PRESERVE_STORAGE_KEY = "oh-my-rime-preserve-files";
+const FALLBACK_DEFAULT_PRESERVE_FILES = ["dicts/custom_simple.dict.yaml"];
 const themes = [
   { value: "light", label: "亮色", icon: Sun },
   { value: "system", label: "跟随系统", icon: Monitor },
@@ -54,7 +62,7 @@ const actions: {
   },
   {
     id: "model",
-    icon: UploadCloud,
+    icon: Cpu,
     title: "万象模型",
     description: "更新 wanxiang-lts-zh-hans.gram 模型文件。",
     tone: "violet",
@@ -63,17 +71,55 @@ const actions: {
     id: "dict",
     icon: BookOpen,
     title: "万象词库",
-    description: "只更新压缩包中的 dicts 词库目录。",
+    description: "只更新压缩包中的 dicts 词库目录，保留已存在的忽略文件。",
     tone: "amber",
   },
   {
     id: "custom",
-    icon: Terminal,
+    icon: Link2,
     title: "自定义资源",
     description: "粘贴 zip 或 gram 直链进行更新。",
     tone: "blue",
   },
 ];
+
+function normalizePreservePath(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\")
+  ) {
+    return null;
+  }
+  const segments = trimmed.replace(/\\/g, "/").split("/");
+  const parts: string[] = [];
+  for (const segment of segments) {
+    if (!segment || segment === ".") continue;
+    if (segment === ".." || segment.includes(":")) return null;
+    parts.push(segment);
+  }
+  return parts.length ? parts.join("/") : null;
+}
+
+function loadSavedPreserveFiles(): string[] | null {
+  try {
+    const raw = localStorage.getItem(PRESERVE_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const normalized: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      const path = normalizePreservePath(item);
+      if (path && !normalized.includes(path)) normalized.push(path);
+    }
+    return normalized;
+  } catch {
+    return null;
+  }
+}
 
 function App() {
   const [activeTab, setActiveTab] = useState<"update" | "logs" | "help">(
@@ -91,6 +137,14 @@ function App() {
     message: string;
   } | null>(null);
   const [customUrl, setCustomUrl] = useState("");
+  const [defaultPreserveFiles, setDefaultPreserveFiles] = useState<string[]>(
+    FALLBACK_DEFAULT_PRESERVE_FILES,
+  );
+  const [preserveFiles, setPreserveFiles] = useState<string[]>(
+    () => loadSavedPreserveFiles() ?? FALLBACK_DEFAULT_PRESERVE_FILES,
+  );
+  const [preserveInput, setPreserveInput] = useState("");
+  const [preserveError, setPreserveError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [appInstalling, setAppInstalling] = useState(false);
   const [appVersion, setAppVersion] = useState("");
@@ -125,6 +179,15 @@ function App() {
         setTargetDir(value.options[0]?.path ?? "");
       })
       .catch((error) => addLog(`读取系统信息失败：${String(error)}`));
+    void invoke<string[]>("get_default_preserve_files")
+      .then((defaults) => {
+        if (!Array.isArray(defaults) || !defaults.length) return;
+        setDefaultPreserveFiles(defaults);
+        if (loadSavedPreserveFiles() === null) {
+          setPreserveFiles(defaults);
+        }
+      })
+      .catch(() => {});
     let stop: UnlistenFn | undefined;
     void listen<Progress>("update-progress", (event) => {
       setProgress(event.payload);
@@ -142,6 +205,51 @@ function App() {
       "自定义目录",
     [system, targetDir],
   );
+
+  const isDefaultPreserve = useMemo(
+    () =>
+      preserveFiles.length === defaultPreserveFiles.length &&
+      preserveFiles.every(
+        (item, index) => item === defaultPreserveFiles[index],
+      ),
+    [preserveFiles, defaultPreserveFiles],
+  );
+
+  function savePreserveFiles(next: string[]) {
+    setPreserveFiles(next);
+    try {
+      localStorage.setItem(PRESERVE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors in restricted webviews.
+    }
+  }
+
+  function addPreserveFile() {
+    const normalized = normalizePreservePath(preserveInput);
+    if (!normalized) {
+      setPreserveError(
+        "请输入相对于 Rime 目录的路径，不要使用绝对路径、盘符或 ..。",
+      );
+      return;
+    }
+    if (preserveFiles.includes(normalized)) {
+      setPreserveError(`路径已在忽略列表中：${normalized}`);
+      return;
+    }
+    savePreserveFiles([...preserveFiles, normalized]);
+    setPreserveInput("");
+    setPreserveError(null);
+  }
+
+  function removePreserveFile(target: string) {
+    savePreserveFiles(preserveFiles.filter((item) => item !== target));
+    setPreserveError(null);
+  }
+
+  function resetPreserveFiles() {
+    savePreserveFiles(defaultPreserveFiles);
+    setPreserveError(null);
+  }
 
   function addLog(message: string) {
     setLogs((items) => [
@@ -203,6 +311,7 @@ function App() {
         action,
         targetDir,
         customUrl: action === "custom" ? customUrl.trim() : null,
+        preserveFiles,
       });
       if (result.success) {
         setProgress({
@@ -307,15 +416,185 @@ function App() {
         {activeTab === "update" && (
           <>
             <section className="hero">
-              <div>
+              <div className="hero-copy">
                 <span className="hero-kicker">SAFE UPDATE PIPELINE</span>
                 <h2>先备份，再更新。</h2>
                 <p>
-                  所有资源先下载到临时文件，更新失败会尝试恢复更新前的配置。
+                  所有资源先下载到临时文件，更新失败会自动回滚到更新前的备份。
                 </p>
               </div>
-              <div className="hero-icon">
-                <Settings2 size={30} />
+              <div
+                className="hero-pipeline"
+                aria-label="更新流程：下载资源，备份配置，安全写入，失败自动回滚"
+              >
+                <svg
+                  viewBox="0 0 384 88"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  role="img"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <marker
+                      id="pipeline-arrow"
+                      viewBox="0 0 8 8"
+                      refX="6"
+                      refY="4"
+                      markerWidth="5.5"
+                      markerHeight="5.5"
+                      orient="auto"
+                    >
+                      <path
+                        d="M1 1.5L6.5 4L1 6.5"
+                        stroke="var(--pipeline-line)"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </marker>
+                    <marker
+                      id="pipeline-rollback-arrow"
+                      viewBox="0 0 8 8"
+                      refX="6"
+                      refY="4"
+                      markerWidth="5.5"
+                      markerHeight="5.5"
+                      orient="auto"
+                    >
+                      <path
+                        d="M1 1.5L6.5 4L1 6.5"
+                        stroke="var(--pipeline-rollback)"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </marker>
+                  </defs>
+
+                  {/* 步骤间连接线 */}
+                  <line
+                    x1="106"
+                    y1="28"
+                    x2="136"
+                    y2="28"
+                    stroke="var(--pipeline-line)"
+                    strokeWidth="1.5"
+                    strokeDasharray="3 3"
+                    markerEnd="url(#pipeline-arrow)"
+                  />
+                  <line
+                    x1="238"
+                    y1="28"
+                    x2="268"
+                    y2="28"
+                    stroke="var(--pipeline-line)"
+                    strokeWidth="1.5"
+                    strokeDasharray="3 3"
+                    markerEnd="url(#pipeline-arrow)"
+                  />
+
+                  {/* 失败自动回滚虚线 */}
+                  <path
+                    className={
+                      progress.phase === "rollback" ||
+                      progress.phase === "error"
+                        ? "pipeline-rollback active"
+                        : "pipeline-rollback"
+                    }
+                    d="M324 50 C324 72, 190 72, 190 52"
+                    stroke="var(--pipeline-rollback)"
+                    strokeWidth="1.35"
+                    strokeDasharray="3.5 3"
+                    markerEnd="url(#pipeline-rollback-arrow)"
+                  />
+                  <text
+                    x="257"
+                    y="80"
+                    textAnchor="middle"
+                    className={
+                      progress.phase === "rollback" ||
+                      progress.phase === "error"
+                        ? "pipeline-rollback-label active"
+                        : "pipeline-rollback-label"
+                    }
+                  >
+                    失败自动回滚
+                  </text>
+
+                  {/* 节点 1：下载临时文件 */}
+                  <g
+                    className={
+                      progress.phase === "download" ||
+                      progress.phase === "starting"
+                        ? "pipeline-node active"
+                        : "pipeline-node"
+                    }
+                  >
+                    <rect x="6" y="8" width="98" height="40" rx="11" />
+                    <path
+                      d="M23 22V32M23 32L19.5 28.5M23 32L26.5 28.5M18 35H28"
+                      className="pipeline-node-icon"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <text x="36" y="26" className="pipeline-node-title">
+                      下载校验
+                    </text>
+                    <text x="36" y="39" className="pipeline-node-sub">
+                      临时文件
+                    </text>
+                  </g>
+
+                  {/* 节点 2：备份配置 */}
+                  <g
+                    className={
+                      progress.phase === "backup"
+                        ? "pipeline-node active"
+                        : "pipeline-node"
+                    }
+                  >
+                    <rect x="138" y="8" width="98" height="40" rx="11" />
+                    <path
+                      d="M155 21L161 23.2V28C161 31.6 158.5 34.3 155 35.5C151.5 34.3 149 31.6 149 28V23.2L155 21Z"
+                      className="pipeline-node-icon"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                    <text x="168" y="26" className="pipeline-node-title">
+                      备份目录
+                    </text>
+                    <text x="168" y="39" className="pipeline-node-sub">
+                      保留 3 份
+                    </text>
+                  </g>
+
+                  {/* 节点 3：安全写入 */}
+                  <g
+                    className={
+                      progress.phase === "apply"
+                        ? "pipeline-node active"
+                        : progress.phase === "done"
+                          ? "pipeline-node done"
+                          : "pipeline-node"
+                    }
+                  >
+                    <rect x="270" y="8" width="108" height="40" rx="11" />
+                    <path
+                      d="M283 28.5L286.5 32L293 24.5"
+                      className="pipeline-node-icon"
+                      strokeWidth="1.65"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <text x="301" y="26" className="pipeline-node-title">
+                      安全写入
+                    </text>
+                    <text x="301" y="39" className="pipeline-node-sub">
+                      保留忽略项
+                    </text>
+                  </g>
+                </svg>
               </div>
             </section>
             <section className="workspace-grid">
@@ -369,6 +648,107 @@ function App() {
                     </button>
                   </div>
                 </div>
+                <div className="panel-card preserve-card">
+                  <div className="section-heading compact">
+                    <div>
+                      <h3>忽略覆盖文件</h3>
+                      <p>
+                        已存在时保留原文件，不存在时写入模板（
+                        <span
+                          className="tooltip-trigger"
+                          tabIndex={0}
+                          data-tooltip="Rime 用户补丁文件：所有以 .custom.yaml 结尾的文件在更新时都会自动跳过，始终不会被覆盖。"
+                        >
+                          <code>*.custom.yaml</code>
+                        </span>{" "}
+                        始终保留）
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="ghost-button preserve-reset-button"
+                      onClick={resetPreserveFiles}
+                      disabled={running || appInstalling || isDefaultPreserve}
+                      title="恢复默认忽略列表"
+                    >
+                      <RotateCcw size={13} />
+                      恢复默认
+                    </button>
+                  </div>
+                  <div className="preserve-list">
+                    {preserveFiles.length ? (
+                      preserveFiles.map((filePath) => {
+                        const isDefaultItem =
+                          defaultPreserveFiles.includes(filePath);
+                        const tooltipText = isDefaultItem
+                          ? "默认保护文件：更新薄荷方案或万象词库时，若目标目录已存在该文件则保留原内容；首次安装不存在时仍会写入默认模板。"
+                          : "自定义忽略路径：更新时若目标目录已存在该文件或目录，将保留原内容不被覆盖。";
+                        return (
+                          <span
+                            key={filePath}
+                            className={
+                              isDefaultItem
+                                ? "preserve-chip is-default tooltip-trigger"
+                                : "preserve-chip tooltip-trigger"
+                            }
+                            data-tooltip={tooltipText}
+                          >
+                            {isDefaultItem && (
+                              <span className="preserve-tag">默认</span>
+                            )}
+                            <code>{filePath}</code>
+                            <button
+                              type="button"
+                              className="preserve-remove"
+                              onClick={() => removePreserveFile(filePath)}
+                              disabled={running || appInstalling}
+                              aria-label={`移除 ${filePath}`}
+                            >
+                              <X size={13} />
+                            </button>
+                          </span>
+                        );
+                      })
+                    ) : (
+                      <p className="preserve-empty">
+                        当前未配置额外忽略文件，仅自动保留{" "}
+                        <code>*.custom.yaml</code>。
+                      </p>
+                    )}
+                  </div>
+                  <form
+                    className="input-with-action"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      addPreserveFile();
+                    }}
+                  >
+                    <input
+                      id="preserve-file-input"
+                      value={preserveInput}
+                      onChange={(event) => {
+                        setPreserveInput(event.target.value);
+                        if (preserveError) setPreserveError(null);
+                      }}
+                      placeholder="输入相对路径，如 dicts/custom_simple.dict.yaml"
+                      disabled={running || appInstalling}
+                    />
+                    <button
+                      type="submit"
+                      disabled={
+                        running || appInstalling || !preserveInput.trim()
+                      }
+                    >
+                      <Plus size={13} />
+                      添加
+                    </button>
+                  </form>
+                  {preserveError && (
+                    <p className="preserve-error" role="alert">
+                      {preserveError}
+                    </p>
+                  )}
+                </div>
               </div>
               <div className="side-column">
                 <div className="panel-card">
@@ -378,11 +758,12 @@ function App() {
                       <p>将写入所选 Rime 配置目录</p>
                     </div>
                     <button
-                      className="icon-button"
+                      className="ghost-button choose-directory-button"
                       onClick={() => void chooseDirectory()}
-                      title="选择目录"
+                      title="浏览并选择本地 Rime 配置目录"
                     >
-                      <FolderOpen size={19} />
+                      <FolderSearch size={14} />
+                      选择目录
                     </button>
                   </div>
                   <div className="target-options">
@@ -496,10 +877,20 @@ function App() {
               </p>
             </div>
             <div className="panel-card">
-              <Settings2 size={22} />
+              <RefreshCw size={22} />
               <h3>部署生效</h3>
               <p>
                 更新完成后，请使用对应输入法的重新部署功能，让新的方案、词库或模型加载生效。
+              </p>
+            </div>
+            <div className="panel-card">
+              <ShieldCheck size={22} />
+              <h3>忽略覆盖规则</h3>
+              <p>
+                所有 <code>*.custom.yaml</code>{" "}
+                会始终跳过。忽略列表中的文件（默认包含{" "}
+                <code>dicts/custom_simple.dict.yaml</code>
+                ）若已存在则保留原文件，不存在时才写入方案模板，也可手动追加其他相对路径。
               </p>
             </div>
             <div className="panel-card">
