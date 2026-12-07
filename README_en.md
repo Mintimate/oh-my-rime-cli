@@ -36,7 +36,7 @@ Choose your platform and architecture on the [Releases page](https://github.com/
 | --- | --- | --- |
 | macOS Apple Silicon | `Oh-My-Rime_<version>_macOS_arm64.dmg` | `cli-macos-arm64` |
 | macOS Intel | `Oh-My-Rime_<version>_macOS_x64.dmg` | `cli-macos-x64` |
-| Windows x64 | `.msi` or `-setup.exe` | `cli-windows-x64.exe` |
+| Windows x64 | `Oh-My-Rime_<version>_Windows_x64-setup.exe` | `cli-windows-x64.exe` |
 | Linux x64 | `.AppImage`, `.deb` or `.rpm` | `cli-linux-x64` |
 
 The `.app.tar.gz`, `.sig` and `latest.json` files serve the application updater. Use the DMG for manual macOS installation.
@@ -108,7 +108,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --features cli
 
 ## Publishing
 
-Run `npm ci` to install the development dependencies. Then run `npm run bump <version>` to synchronize the npm, Tauri and Cargo versions and assign the numeric Windows MSI version. For example, after `npm run bump 4.0.3-rc.2`, commit the changes and push the matching `v4.0.3-rc.2` tag.
+Run `npm ci` to install the development dependencies. Then run `npm run bump <version>` to synchronize the npm, Tauri and Cargo versions. For example, after `npm run bump 4.1.0-rc.1`, commit the changes and push the matching `v4.1.0-rc.1` tag.
 
 GitHub Actions builds the installers and CLI, signs updater packages, generates `latest.json`, and verifies the uploaded packages before publishing. Configure the `TAURI_SIGNING_PRIVATE_KEY` repository Secret; encrypted keys also require their password. Never commit the private key, and retain the same signing key for future updates.
 

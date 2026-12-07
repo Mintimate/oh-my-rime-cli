@@ -81,11 +81,9 @@ cargo run --manifest-path src-tauri/Cargo.toml --features cli --bin oh-my-rime-c
 
 ## 发布签名更新
 
-1. 在对应发布线上最近一次发版的提交基础上，运行 `npm ci` 安装开发依赖，再用 `npm run bump 4.0.3-rc.2` 同步 npm、Tauri 和 Cargo 版本。提交后推送匹配的 `v4.0.3-rc.2` 标签。正式版同理。
+1. 在对应发布线上最近一次发版的提交基础上，运行 `npm ci` 安装开发依赖，再用 `npm run bump 4.1.0-rc.1` 同步 npm、Tauri 和 Cargo 版本。提交后推送匹配的 `v4.1.0-rc.1` 标签。正式版同理。
 2. GitHub Actions 需要仓库 Secret `TAURI_SIGNING_PRIVATE_KEY`（私钥文件内容）；如果私钥加密，还需 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。公钥在 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey` 中。
 3. CI 构建各平台安装包及 `.sig`，统一生成 `latest.json`，使用嵌入的公钥验证上传产物，全部通过后才公开 Release。任何签名缺失或验证失败均保留草稿，不能进入自动更新渠道。
-
-Windows MSI 的 `ProductVersion` 单独保存在 `bundle.windows.wix.version`。同一主次版本内，每次升版递增第三段，重复构建同一提交会复用原值。例如，从已发布的 `4.0.2` 依次构建 `4.0.3-rc.1`、`4.0.3-rc.2`、`4.0.3` 时，MSI 内部版本依次为 `4.0.3`、`4.0.4`、`4.0.5`。安装包文件名和应用更新清单使用完整的应用版本。
 
 私钥不可提交到仓库，必须安全备份并在后续版本继续使用；随意更换公钥会使已安装版本无法验证新更新。macOS ad-hoc 签名与 updater 签名是两套独立机制。
 
@@ -95,7 +93,7 @@ Windows MSI 的 `ProductVersion` 单独保存在 `bundle.windows.wix.version`。
 
 - GitHub 为源码及安装包构建来源。合并到 `main` 后，`同步到 CNB` 工作流把源码同步到 `Mintimate/rime/oh-my-rime-cli`。
 - `Release` 工作流成功公开版本后，再同步该版本标签，触发 CNB 的 `.cnb.yml`。
-- CNB 拉取 21 个产物（安装包、4 个 CLI、7 个签名及更新清单），再次验签，改写清单下载地址，上传齐全后才公开 CNB Release。
+- CNB 拉取 19 个产物（安装包、4 个 CLI、6 个签名及更新清单），再次验签，改写清单下载地址，上传齐全后才公开 CNB Release。
 - GitHub 仓库需要 `CNB_GIT_PASSWORD` Actions Secret。CNB 构建使用平台提供的 `CNB_TOKEN` 上传附件，不需要复制 updater 私钥。
 - 同步采用普通推送，遇到 CNB 分支分叉或同名标签冲突会失败，不会强制覆盖历史。
 - 附件上传后逐个通过下载接口验证 SHA-256，包括 `latest.json`；不依赖 Release 汇总接口的附件列表。短暂不可见会有限重试，校验失败仍保留草稿。

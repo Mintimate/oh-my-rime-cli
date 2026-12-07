@@ -1,10 +1,32 @@
-# Oh My Rime · OMR
+<div align="center">
 
-[English](README_en.md) · [桌面端使用与发布说明](GUI_README.md) · [GitHub 下载](https://github.com/Mintimate/oh-my-rime-cli/releases) · [CNB 镜像下载](https://cnb.cool/Mintimate/rime/oh-my-rime-cli/-/releases)
+<img src="./src-tauri/icons/128x128@2x.png" alt="Oh My Rime" width="128" height="128" />
 
-用于更新和维护 [薄荷输入法 Oh-my-rime](https://github.com/Mintimate/oh-my-rime) 配置的桌面工具与独立 CLI，支持 macOS、Windows 和 Linux。
+<h1>Oh My Rime · OMR</h1>
 
-> v4.0.0 起使用 Tauri 2 + React + TypeScript + Rust。旧 Go/Wails 版本需手动安装一次新版，之后可使用应用自动更新。
+<p>用于更新和维护薄荷输入法 Oh-my-rime 配置的跨平台桌面工具与独立 CLI。</p>
+
+<p>
+  <strong><a href="https://www.mintimate.cc">官方网站</a></strong> ·
+  <strong><a href="https://github.com/Mintimate/oh-my-rime-cli/releases">GitHub 下载</a></strong> ·
+  <strong><a href="https://cnb.cool/Mintimate/rime/oh-my-rime-cli/-/releases">CNB 镜像</a></strong> ·
+  <strong><a href="GUI_README.md">使用与发布说明</a></strong> ·
+  <strong><a href="README_en.md">English</a></strong>
+</p>
+
+<p>
+  <a href="#界面演示">界面演示</a> ·
+  <a href="#功能">功能</a> ·
+  <a href="#下载与安装">下载与安装</a> ·
+  <a href="#更新-rime-配置">更新 Rime 配置</a> ·
+  <a href="#更新-omr-应用">更新 OMR 应用</a> ·
+  <a href="#本地开发">本地开发</a> ·
+  <a href="#发布版本">发布版本</a>
+</p>
+
+</div>
+
+本项目是 [薄荷输入法 Oh-my-rime](https://github.com/Mintimate/oh-my-rime) 的配套配置维护工具，支持 macOS、Windows 和 Linux，同时提供图形化桌面端与独立 CLI。程序会自动检测平台对应的 Rime 配置目录，支持一键更新薄荷方案、万象模型、万象词库及自定义资源，并在覆盖前自动备份且保留 `*.custom.yaml` 等受保护文件。v4.0.0 起采用 Tauri 2 + React + TypeScript + Rust 重构，桌面端内置签名自动更新；旧版 Go/Wails 用户需手动安装一次新版后即可使用自动更新。
 
 ## 界面演示
 
@@ -36,7 +58,7 @@
 | --- | --- | --- |
 | macOS Apple Silicon | `Oh-My-Rime_<版本>_macOS_arm64.dmg` | `cli-macos-arm64` |
 | macOS Intel | `Oh-My-Rime_<版本>_macOS_x64.dmg` | `cli-macos-x64` |
-| Windows x64 | `.msi` 或 `-setup.exe` | `cli-windows-x64.exe` |
+| Windows x64 | `Oh-My-Rime_<版本>_Windows_x64-setup.exe` | `cli-windows-x64.exe` |
 | Linux x64 | `.AppImage`、`.deb` 或 `.rpm` | `cli-linux-x64` |
 
 `.app.tar.gz`、`.sig` 和 `latest.json` 供应用自动更新使用；macOS 手动安装请选择 DMG。
@@ -112,7 +134,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --features cli
 
 ## 发布版本
 
-运行 `npm ci` 安装开发依赖，再用 `npm run bump <版本>` 同步 npm、Tauri 和 Cargo 的版本，并生成 Windows MSI 的数字版本号。例如，运行 `npm run bump 4.0.3-rc.2` 后，提交改动并推送匹配的 `v4.0.3-rc.2` 标签。
+运行 `npm ci` 安装开发依赖，再用 `npm run bump <版本>` 同步 npm、Tauri 和 Cargo 的版本。例如，运行 `npm run bump 4.1.0-rc.1` 后，提交改动并推送匹配的 `v4.1.0-rc.1` 标签。
 
 GitHub Actions 会构建安装包和 CLI，签署更新产物，生成 `latest.json`，验证全部更新包后才公开 Release。仓库需配置 `TAURI_SIGNING_PRIVATE_KEY` Secret；加密私钥还需配置对应密码。私钥不得提交到仓库，后续版本须继续使用同一套签名密钥。
 
