@@ -108,7 +108,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --features cli
 
 ## Publishing
 
-Run `npm run bump <version>` to synchronize the npm, Tauri and Cargo versions. Commit the changes and push a matching `v<version>` tag, such as `4.0.1-test.1` / `v4.0.1-test.1`. Changing only the Git tag is not sufficient for application updates.
+Run `npm ci` to install the development dependencies. Then run `npm run bump <version>` to synchronize the npm, Tauri and Cargo versions and assign the numeric Windows MSI version. For example, after `npm run bump 4.0.3-rc.2`, commit the changes and push the matching `v4.0.3-rc.2` tag.
 
 GitHub Actions builds the installers and CLI, signs updater packages, generates `latest.json`, and verifies the uploaded packages before publishing. Configure the `TAURI_SIGNING_PRIVATE_KEY` repository Secret; encrypted keys also require their password. Never commit the private key, and retain the same signing key for future updates.
 

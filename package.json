@@ -1,7 +1,7 @@
 {
   "name": "oh-my-rime",
   "private": true,
-  "version": "4.0.3-rc.1",
+  "version": "4.0.3-rc.2",
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
@@ -27,6 +27,7 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.0",
     "prettier": "^3.6.0",
+    "semver": "^6.3.2",
     "typescript": "^5.7.0",
     "vite": "^7.3.0"
   }

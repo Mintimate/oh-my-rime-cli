@@ -112,7 +112,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --features cli
 
 ## 发布版本
 
-使用 `npm run bump <版本>` 同步 npm、Tauri 和 Cargo 的版本，提交后推送匹配的 `v<版本>` 标签。例如，下一个测试版可使用 `4.0.1-test.1` 与 `v4.0.1-test.1`。不要只改 Git 标签而保持应用版本不变。
+运行 `npm ci` 安装开发依赖，再用 `npm run bump <版本>` 同步 npm、Tauri 和 Cargo 的版本，并生成 Windows MSI 的数字版本号。例如，运行 `npm run bump 4.0.3-rc.2` 后，提交改动并推送匹配的 `v4.0.3-rc.2` 标签。
 
 GitHub Actions 会构建安装包和 CLI，签署更新产物，生成 `latest.json`，验证全部更新包后才公开 Release。仓库需配置 `TAURI_SIGNING_PRIVATE_KEY` Secret；加密私钥还需配置对应密码。私钥不得提交到仓库，后续版本须继续使用同一套签名密钥。
 
