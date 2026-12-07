@@ -49,7 +49,7 @@ test("生成完整的跨平台 updater 清单", (t) => {
 
   assert.equal(manifest.version, "1.2.3");
   assert.equal(manifest.notes, "release notes");
-  assert.equal(Object.keys(manifest.platforms).length, 11);
+  assert.equal(Object.keys(manifest.platforms).length, 10);
   assert.deepEqual(
     manifest.platforms["windows-x86_64"],
     manifest.platforms["windows-x86_64-nsis"],
@@ -137,7 +137,7 @@ for (const [label, mutate] of [
     "缺少签名",
     (r) => {
       r.assets = r.assets.filter(
-        (a) => !a.name.endsWith("Windows_x64.msi.sig"),
+        (a) => !a.name.endsWith("Windows_x64-setup.exe.sig"),
       );
     },
   ],

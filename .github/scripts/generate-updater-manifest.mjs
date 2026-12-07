@@ -24,12 +24,6 @@ export const TARGETS = [
     suffix: "-setup.exe",
   },
   {
-    keys: ["windows-x86_64-msi"],
-    os: "Windows",
-    arch: "x64",
-    suffix: ".msi",
-  },
-  {
     keys: ["linux-x86_64", "linux-x86_64-appimage"],
     os: "Linux",
     arch: "x64",

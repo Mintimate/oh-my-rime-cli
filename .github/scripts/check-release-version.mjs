@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { validateMsiVersion } from "../../script/msi-version.mjs";
 
 const tag = process.argv[2];
 const config = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
@@ -18,6 +17,4 @@ if (
     `发布标签及应用版本必须一致：tag=${tag}, Tauri=${config.version}, npm=${pkg.version}, Rust=${rustVersion}。请先运行 npm run bump <version>。`,
   );
 }
-const msiVersion = config.bundle.windows?.wix?.version;
-validateMsiVersion(config.version, msiVersion);
-console.log(`Release version verified: ${config.version} (MSI ${msiVersion})`);
+console.log(`Release version verified: ${config.version}`);

@@ -35,7 +35,7 @@ function fixture(t) {
   return { directory, version, manifest };
 }
 
-test("镜像全部 21 个产物且只替换下载地址", (t) => {
+test("镜像全部 19 个产物且只替换下载地址", (t) => {
   const { directory, version, manifest } = fixture(t);
   const mirrored = mirrorManifest(
     manifest,
@@ -43,8 +43,8 @@ test("镜像全部 21 个产物且只替换下载地址", (t) => {
     "Mintimate/rime/oh-my-rime-cli",
     directory,
   );
-  assert.equal(expectedReleaseAssets(version).length, 21);
-  assert.equal(Object.keys(mirrored.platforms).length, 11);
+  assert.equal(expectedReleaseAssets(version).length, 19);
+  assert.equal(Object.keys(mirrored.platforms).length, 10);
   assert.equal(mirrored.notes, manifest.notes);
   for (const [key, entry] of Object.entries(mirrored.platforms)) {
     assert.equal(entry.signature, manifest.platforms[key].signature);

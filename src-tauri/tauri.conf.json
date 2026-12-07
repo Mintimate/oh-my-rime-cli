@@ -29,7 +29,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["app", "dmg", "nsis", "deb", "rpm", "appimage"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -40,12 +40,7 @@
     "macOS": {
       "signingIdentity": "-"
     },
-    "createUpdaterArtifacts": true,
-    "windows": {
-      "wix": {
-        "version": "4.0.5"
-      }
-    }
+    "createUpdaterArtifacts": true
   },
   "plugins": {
     "updater": {
