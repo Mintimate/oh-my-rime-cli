@@ -984,21 +984,20 @@ pre {
   box-shadow: 0 28px 72px #00000073;
 }
 .app-update-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: 12px;
 }
 .app-update-title-group {
-  display: flex;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  min-width: 0;
 }
 .app-update-badge-icon {
   display: grid;
   place-items: center;
-  flex: 0 0 40px;
   height: 40px;
   border-radius: 12px;
   color: #4b7df0;
@@ -1014,15 +1013,22 @@ pre {
 }
 .app-update-version-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   margin-top: 4px;
-  color: #8691a3;
+  color: #637188;
   font-size: 11px;
 }
+.app-update-version-meta > span:first-child {
+  white-space: nowrap;
+}
+[data-theme="dark"] .app-update-version-meta {
+  color: #aeb8c9;
+}
 .app-version-pill {
-  display: inline-flex;
-  align-items: center;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 1px 7px;
   border-radius: 999px;
   background: #f0f3f9;
@@ -1300,6 +1306,8 @@ pre {
 }
 .app-version-diff {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 5px;
   color: #8691a3;

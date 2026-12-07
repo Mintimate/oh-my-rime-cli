@@ -149,6 +149,7 @@ export function AppUpdate({
   }
 
   const available = result?.status === "available";
+  const channelLabel = includePrerelease ? "正式版和测试版" : "正式版";
   const percentage =
     progress.total > 0
       ? Math.min(100, (progress.downloaded / progress.total) * 100)
@@ -207,7 +208,7 @@ export function AppUpdate({
         <label className="update-channel">
           <span className="update-channel-copy">
             <strong>接收测试版</strong>
-            <small>开启后会检查包含预发布（prerelease）的测试版本</small>
+            <small>开启后同时检查正式版和测试版更新</small>
           </span>
           <span className="toggle-switch">
             <input
@@ -232,10 +233,7 @@ export function AppUpdate({
               </span>
               <div className="status-copy">
                 <strong>正在检查新版本…</strong>
-                <p>
-                  正在获取{includePrerelease ? "测试版" : "稳定版"}
-                  渠道的发布信息
-                </p>
+                <p>正在获取{channelLabel}的发布信息</p>
               </div>
             </div>
           )}
@@ -247,10 +245,7 @@ export function AppUpdate({
               </span>
               <div className="status-copy">
                 <strong>当前已是最新版本</strong>
-                <p>
-                  v{currentVersion} 已是
-                  {includePrerelease ? "测试版" : "稳定版"}渠道最新发行版
-                </p>
+                <p>已检查{channelLabel}更新</p>
               </div>
             </div>
           )}
