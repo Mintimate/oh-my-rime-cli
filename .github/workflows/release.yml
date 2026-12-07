@@ -178,6 +178,18 @@ jobs:
           uploadUpdaterSignatures: true
           releaseAssetNamePattern: Oh-My-Rime_[version]_${{ matrix.asset_os }}_${{ matrix.asset_arch }}[setup][ext]
 
+      - name: Verify AppImage uses the host Wayland client library
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "$(mktemp -d)"
+          "$GITHUB_WORKSPACE"/src-tauri/target/release/bundle/appimage/*.AppImage --appimage-extract > /dev/null
+          bundled_library="$(find squashfs-root -name 'libwayland-client.so*' -print -quit)"
+          if [[ -n "$bundled_library" ]]; then
+            echo "::error::AppImage contains ${bundled_library}, which can break EGL on newer Mesa."
+            exit 1
+          fi
+
       - name: Verify macOS app signature
         if: runner.os == 'macOS'
         shell: bash
