@@ -51,6 +51,17 @@ codesign --display --verbose=4 "src-tauri/target/release/bundle/macos/Oh My Rime
 
 验证应成功，默认签名信息应包含 `Signature=adhoc`。交叉编译时需在 `target/` 后加入对应的 target triple。应用自动更新所用的 `TAURI_SIGNING_PRIVATE_KEY` 需要单独配置，与这里的 macOS 签名不同，不能代替 Developer ID 签名和 Apple 公证。
 
+### Arch Linux 打包
+
+在 x86_64 Linux 上安装 Docker 和 Tauri 构建依赖后，在仓库根目录执行以下命令。
+
+```bash
+npm run tauri -- build --no-bundle --features pacman
+bash .github/scripts/build-pacman.sh "$(node -p 'require("./package.json").version')" src-tauri/target/release/oh-my-rime dist/arch
+```
+
+`pacman` feature 让未经过 Tauri 打包器的 GUI 选择 `linux-x86_64-pacman` 更新项。构建脚本用隔离的 Arch 容器运行 `makepkg`，保留桌面入口和图标。候选版 `4.1.0-rc.1` 的 Pacman 版本为 `4.1.0pre.rc.1-1`，低于正式版 `4.1.0-1`。应用和更新清单仍使用原始 SemVer。
+
 ## 更新流程
 
 1. 选择 Rime 目标目录。
@@ -76,7 +87,9 @@ cargo run --manifest-path src-tauri/Cargo.toml --features cli --bin oh-my-rime-c
 - 默认接收正式版；测试版安装包首次运行默认接收测试版。可以在更新窗口切换“接收测试版”，选择会保存在本机。
 - 更新检查读取 GitHub 最近 100 个 Release，只选择带 `latest.json` 的发布，并按 SemVer 比较版本。旧 Go 版 `v3.0.0` 没有该清单，不会作为 Rust 桌面端更新。
 - 网络错误或 GitHub 限流不会阻止使用应用，手动检查时会显示错误。开发模式不安装更新。
-- macOS 建议从 DMG 拖到“应用程序”后运行，不要直接在只读 DMG 中安装更新。Linux 使用对应的 AppImage/deb/rpm 更新产物；系统级安装可能需要系统授权。
+- macOS 建议从 DMG 拖到“应用程序”后运行，不要直接在只读 DMG 中安装更新。
+- Linux 按安装格式选择更新包。RPM 在有 DNF 的系统上使用 DNF，Arch 包使用 pacman。两者均在 Tauri 验签后通过 `pkexec` 请求一次系统授权。取消、权限不足或本地包策略拒绝时，应用会显示错误并停止安装。AppImage、deb 和没有 DNF 的 RPM 系统继续使用 Tauri 安装流程。
+- Tauri 的 `.sig` 供应用验签使用。若管理员要求本地包具有可信的 OpenPGP 签名，原生包管理器仍可能拒绝安装。此时可选用 AppImage。
 - 独立 CLI 不自动更新。没有更新功能的旧桌面版本需要先手动安装一次新版本。
 
 ## 发布签名更新
@@ -93,7 +106,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --features cli --bin oh-my-rime-c
 
 - GitHub 为源码及安装包构建来源。合并到 `main` 后，`同步到 CNB` 工作流把源码同步到 `Mintimate/rime/oh-my-rime-cli`。
 - `Release` 工作流成功公开版本后，再同步该版本标签，触发 CNB 的 `.cnb.yml`。
-- CNB 拉取 19 个产物（安装包、4 个 CLI、6 个签名及更新清单），再次验签，改写清单下载地址，上传齐全后才公开 CNB Release。
+- CNB 拉取 21 个产物（9 个安装包、4 个 CLI、7 个签名及更新清单），再次验签，改写清单下载地址，上传齐全后才公开 CNB Release。
 - GitHub 仓库需要 `CNB_GIT_PASSWORD` Actions Secret。CNB 构建使用平台提供的 `CNB_TOKEN` 上传附件，不需要复制 updater 私钥。
 - 同步采用普通推送，遇到 CNB 分支分叉或同名标签冲突会失败，不会强制覆盖历史。
 - 附件上传后逐个通过下载接口验证 SHA-256，包括 `latest.json`；不依赖 Release 汇总接口的附件列表。短暂不可见会有限重试，校验失败仍保留草稿。

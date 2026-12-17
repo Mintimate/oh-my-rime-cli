@@ -190,6 +190,27 @@ jobs:
             exit 1
           fi
 
+      - name: Build native Arch Linux package
+        if: runner.os == 'Linux'
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+        run: |
+          npm run tauri -- build --no-bundle --features pacman
+          bash .github/scripts/build-pacman.sh "$APP_VERSION" src-tauri/target/release/oh-my-rime arch
+
+      - name: Sign and upload Arch Linux package to draft
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          package="arch/Oh-My-Rime_${APP_VERSION}_Linux_x64.pkg.tar.zst"
+          npm run tauri -- signer sign "$package"
+          mv "$package.sig" "$package.tauri.sig"
+          gh release upload "$RELEASE_TAG" "$package" "$package.tauri.sig" --clobber
+
       - name: Verify macOS app signature
         if: runner.os == 'macOS'
         shell: bash
@@ -307,6 +328,7 @@ jobs:
             "Oh-My-Rime_${APP_VERSION}_Linux_x64.AppImage"
             "Oh-My-Rime_${APP_VERSION}_Linux_x64.deb"
             "Oh-My-Rime_${APP_VERSION}_Linux_x64.rpm"
+            "Oh-My-Rime_${APP_VERSION}_Linux_x64.pkg.tar.zst"
             cli-macos-arm64 cli-macos-x64 cli-linux-x64 cli-windows-x64.exe
           )
           for asset in "${required_assets[@]}"; do

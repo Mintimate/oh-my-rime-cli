@@ -29,7 +29,7 @@ function fixture(t) {
   };
 }
 
-test("不依赖汇总列表，直接验证全部 19 个附件，包括 latest.json", async (t) => {
+test("不依赖汇总列表，直接验证全部 21 个附件，包括 latest.json", async (t) => {
   const f = fixture(t);
   const verified = [];
   await verifyReleaseAssets({
@@ -54,7 +54,12 @@ test("不依赖汇总列表，直接验证全部 19 个附件，包括 latest.js
       return new Response(f.contents.get(name));
     },
   });
-  assert.equal(verified.length, 19);
+  assert.equal(verified.length, 21);
+  assert.ok(verified.includes("Oh-My-Rime_4.0.0_Linux_x64.pkg.tar.zst"));
+  assert.ok(
+    verified.includes("Oh-My-Rime_4.0.0_Linux_x64.pkg.tar.zst.tauri.sig"),
+  );
+  assert.ok(!verified.includes("Oh-My-Rime_4.0.0_Linux_x64.pkg.tar.zst.sig"));
   assert.ok(verified.includes("latest.json"));
 });
 

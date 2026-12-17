@@ -43,7 +43,8 @@ trap 'rm -rf "$verification_dir"' EXIT
 jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json | base64 --decode > "$verification_dir/public.key"
 for signature in "$RELEASE_ASSETS_DIR"/*.sig; do
   base64 --decode "$signature" > "$verification_dir/package.minisig"
-  minisign -Vm "${signature%.sig}" -p "$verification_dir/public.key" -x "$verification_dir/package.minisig"
+  package="${signature%.sig}"
+  minisign -Vm "${package%.tauri}" -p "$verification_dir/public.key" -x "$verification_dir/package.minisig"
 done
 node .cnb/scripts/mirror-manifest.mjs prepare "$version" "$TARGET_CNB_REPO" \
   "$RELEASE_ASSETS_DIR" "$GITHUB_RELEASE_METADATA_FILE"

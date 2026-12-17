@@ -29,3 +29,8 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo test --manifest-path src-tauri/Cargo.toml --features cli
       - run: cargo build --manifest-path src-tauri/Cargo.toml --release --features cli --bin oh-my-rime-cli
+      - name: Build and check Arch Linux package without release credentials
+        run: |
+          npm run tauri -- build --no-bundle --features pacman
+          version="$(node -p 'require("./package.json").version')"
+          bash .github/scripts/build-pacman.sh "$version" src-tauri/target/release/oh-my-rime "$RUNNER_TEMP/arch"

@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   TARGETS,
+  assetName,
   expectedUpdaterAssetNames,
 } from "../../.github/scripts/generate-updater-manifest.mjs";
 
@@ -31,8 +32,11 @@ export function mirrorManifest(manifest, version, repo, directory) {
   }
   const platforms = {};
   for (const target of TARGETS) {
-    const name = `Oh-My-Rime_${version}_${target.os}_${target.arch}${target.suffix}`;
-    const signature = readFileSync(join(directory, `${name}.sig`), "utf8");
+    const name = assetName(version, target);
+    const signature = readFileSync(
+      join(directory, assetName(version, target, true)),
+      "utf8",
+    );
     if (!signature.trim()) throw new Error(`签名为空：${name}`);
     for (const key of target.keys) {
       const entry = manifest.platforms?.[key];

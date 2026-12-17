@@ -23,6 +23,9 @@ dist/
 *.AppImage
 *.deb
 *.rpm
+*.pkg.tar.zst
+*.pkg.tar.zst.sig
+*.pkg.tar.zst.tauri.sig
 .cnb-release-assets/
 .github-release.json
 
