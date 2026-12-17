@@ -75,8 +75,9 @@ npm run bump 4.1.0-rc.1
      - `src-tauri/Cargo.lock`
    - CI 通过 `.github/scripts/check-release-version.mjs` 强制校验 tag 与上述版本一致。
 
-4. **发布产物清单与 CNB 镜像同步（共 19 个产物）**
-   - 每次发布包含：6 个更新安装包（macOS arm64/x64 `.app.tar.gz`、Windows x64 `-setup.exe`、Linux x64 `.AppImage`/`.deb`/`.rpm`）+ 6 个对应 `.sig` + 2 个 macOS `.dmg` + 4 个独立 CLI + `latest.json`。
+4. **发布产物清单与 CNB 镜像同步（共 21 个产物）**
+   - 每次发布包含 7 个更新安装包（macOS arm64/x64 `.app.tar.gz`、Windows x64 `-setup.exe`、Linux x64 `.AppImage`/`.deb`/`.rpm`/`.pkg.tar.zst`）+ 7 个对应 `.sig` + 2 个 macOS `.dmg` + 4 个独立 CLI + `latest.json`。
+   - Arch Linux GUI 通过 `--no-bundle --features pacman` 单独编译，由 `.github/scripts/build-pacman.sh` 打包。其 Tauri 签名使用 `.pkg.tar.zst.tauri.sig` 后缀，避免与 pacman 的 OpenPGP 签名文件同名。
    - 如增减打包产物，必须同步更新：
      - `.github/workflows/release.yml`（`required_assets`）
      - `.github/scripts/generate-updater-manifest.mjs`（`TARGETS`）

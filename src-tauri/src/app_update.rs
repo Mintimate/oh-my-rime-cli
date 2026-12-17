@@ -4,6 +4,9 @@ use std::{sync::Mutex, time::Duration};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod linux;
+
 const RELEASES_API: &str =
     "https://api.github.com/repos/Mintimate/oh-my-rime-cli/releases?per_page=100";
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -179,8 +182,13 @@ pub async fn check_app_update(
     )
     .parse()
     .map_err(|error| format!("无效的更新地址：{error}"))?;
-    let updater = match app
-        .updater_builder()
+    let builder = app.updater_builder();
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    let builder = match linux::Package::current() {
+        Some(package) => builder.target(package.target()),
+        None => builder,
+    };
+    let updater = match builder
         .endpoints(vec![endpoint])
         .and_then(|builder| builder.timeout(UPDATE_CHECK_TIMEOUT).build())
     {
@@ -270,12 +278,24 @@ pub async fn install_app_update(
         }
     };
 
-    if let Err(error) = update.install(bytes) {
+    // download() has verified the updater signature before returning the bytes.
+    if let Err(error) = install_verified(&update, bytes).await {
         state.store_pending(update)?;
-        return Err(error.to_string());
+        return Err(error);
     }
     app.request_restart();
     Ok(true)
+}
+
+async fn install_verified(update: &Update, bytes: Vec<u8>) -> Result<(), String> {
+    // Use the target selected at check time, even if available tools change.
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    if let Some(package) = linux::Package::for_target(&update.target) {
+        return tauri::async_runtime::spawn_blocking(move || package.install(&bytes))
+            .await
+            .map_err(|error| format!("安装任务异常：{error}"))?;
+    }
+    update.install(bytes).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

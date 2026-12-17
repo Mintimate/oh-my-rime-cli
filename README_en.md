@@ -37,9 +37,25 @@ Choose your platform and architecture on the [Releases page](https://github.com/
 | macOS Apple Silicon | `Oh-My-Rime_<version>_macOS_arm64.dmg` | `cli-macos-arm64` |
 | macOS Intel | `Oh-My-Rime_<version>_macOS_x64.dmg` | `cli-macos-x64` |
 | Windows x64 | `Oh-My-Rime_<version>_Windows_x64-setup.exe` | `cli-windows-x64.exe` |
-| Linux x64 | `.AppImage`, `.deb` or `.rpm` | `cli-linux-x64` |
+| Linux x64 | `.AppImage`, `.deb`, `.rpm` or `.pkg.tar.zst` | `cli-linux-x64` |
 
 The `.app.tar.gz`, `.sig` and `latest.json` files serve the application updater. Use the DMG for manual macOS installation.
+
+### Fedora and Arch Linux
+
+Download the desktop package from Releases. In the download directory, run the command for your distribution, replacing `<version>` with the version in the file name.
+
+```bash
+# Fedora
+sudo dnf install './Oh-My-Rime_<version>_Linux_x64.rpm'
+
+# Arch Linux / Manjaro
+sudo pacman -U './Oh-My-Rime_<version>_Linux_x64.pkg.tar.zst'
+```
+
+On Fedora 45, upgrade v4.0.3 or earlier manually once with DNF to a release containing the fix. Subsequent in-app updates verify the Tauri signature and use DNF under your system's local package policy.
+
+Arch users can upgrade in the app or repeat `pacman -U` with the new package. Manual installation only requires the `.pkg.tar.zst` file. The updater uses the accompanying `.tauri.sig` file for verification.
 
 ### First launch on macOS
 

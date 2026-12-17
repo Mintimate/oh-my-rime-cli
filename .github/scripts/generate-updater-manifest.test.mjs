@@ -49,7 +49,17 @@ test("生成完整的跨平台 updater 清单", (t) => {
 
   assert.equal(manifest.version, "1.2.3");
   assert.equal(manifest.notes, "release notes");
-  assert.equal(Object.keys(manifest.platforms).length, 10);
+  assert.equal(Object.keys(manifest.platforms).length, 11);
+  for (const [key, suffix, signature] of [
+    ["linux-x86_64-rpm", ".rpm", ".sig"],
+    ["linux-x86_64-pacman", ".pkg.tar.zst", ".tauri.sig"],
+  ]) {
+    const name = `Oh-My-Rime_1.2.3_Linux_x64${suffix}`;
+    assert.deepEqual(manifest.platforms[key], {
+      url: `https://github.com/Mintimate/oh-my-rime-cli/releases/download/v1.2.3/${name}`,
+      signature: `signature:${name}${signature}\n`,
+    });
+  }
   assert.deepEqual(
     manifest.platforms["windows-x86_64"],
     manifest.platforms["windows-x86_64-nsis"],
@@ -133,6 +143,14 @@ test("版本与标签不一致时拒绝生成清单", (t) => {
 });
 
 for (const [label, mutate] of [
+  [
+    "缺少 Pacman 更新签名",
+    (r) => {
+      r.assets = r.assets.filter(
+        (a) => !a.name.endsWith(".pkg.tar.zst.tauri.sig"),
+      );
+    },
+  ],
   [
     "缺少签名",
     (r) => {

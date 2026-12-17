@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Oh My Rime
+Comment=Manage Oh My Rime configurations
+Comment[zh_CN]=更新与维护薄荷输入法配置
+Exec=oh-my-rime
+Icon=oh-my-rime
+Terminal=false
+Categories=Utility;Settings;
+StartupWMClass=oh-my-rime

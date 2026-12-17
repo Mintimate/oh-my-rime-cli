@@ -23,6 +23,8 @@ required-features = ["cli"]
 # The desktop installer bundles only the GUI executable. Build the standalone
 # CLI explicitly with --features cli, like the separate CLI release jobs.
 cli = []
+# Built separately with `tauri build --no-bundle`. Tauri has no Pacman bundle ID.
+pacman = []
 
 [build-dependencies]
 tauri-build = { version = "2.5.6", features = [] }

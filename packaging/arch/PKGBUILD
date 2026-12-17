@@ -1,0 +1,26 @@
+# The release workflow stages the Linux GUI, desktop entry and icons here.
+pkgname=oh-my-rime
+pkgver=${OMR_VERSION:?}
+# A letter immediately after the patch number sorts before the stable release
+# in vercmp. A dotted suffix (e.g. 4.1.0.rc.1) would sort after it.
+if [[ $pkgver == *-* ]]; then
+  pkgver="${pkgver%%-*}pre.${pkgver#*-}"
+  pkgver=${pkgver//-/.}
+fi
+pkgrel=1
+pkgdesc='Desktop configuration manager for Oh My Rime'
+arch=('x86_64')
+url='https://github.com/Mintimate/oh-my-rime-cli'
+license=('MIT')
+depends=('gtk3' 'webkit2gtk-4.1' 'polkit' 'xdg-utils')
+options=('!strip' '!debug')
+
+package() {
+  install -Dm755 "$startdir/oh-my-rime" "$pkgdir/usr/bin/oh-my-rime"
+  install -Dm644 "$startdir/oh-my-rime.desktop" "$pkgdir/usr/share/applications/oh-my-rime.desktop"
+  install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  for size in 32 128 256; do
+    install -Dm644 "$startdir/$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/oh-my-rime.png"
+  done
+}

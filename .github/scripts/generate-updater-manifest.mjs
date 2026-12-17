@@ -41,10 +41,19 @@ export const TARGETS = [
     arch: "x64",
     suffix: ".rpm",
   },
+  {
+    keys: ["linux-x86_64-pacman"],
+    os: "Linux",
+    arch: "x64",
+    suffix: ".pkg.tar.zst",
+    // Pacman reserves the adjacent .sig for a native OpenPGP signature.
+    signatureSuffix: ".tauri.sig",
+  },
 ];
 
-function assetName(version, target, signature = false) {
-  return `Oh-My-Rime_${version}_${target.os}_${target.arch}${target.suffix}${signature ? ".sig" : ""}`;
+export function assetName(version, target, signature = false) {
+  const name = `Oh-My-Rime_${version}_${target.os}_${target.arch}${target.suffix}`;
+  return signature ? name + (target.signatureSuffix ?? ".sig") : name;
 }
 
 function findUniqueAsset(release, expectedName) {

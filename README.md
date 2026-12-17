@@ -59,9 +59,25 @@
 | macOS Apple Silicon | `Oh-My-Rime_<版本>_macOS_arm64.dmg` | `cli-macos-arm64` |
 | macOS Intel | `Oh-My-Rime_<版本>_macOS_x64.dmg` | `cli-macos-x64` |
 | Windows x64 | `Oh-My-Rime_<版本>_Windows_x64-setup.exe` | `cli-windows-x64.exe` |
-| Linux x64 | `.AppImage`、`.deb` 或 `.rpm` | `cli-linux-x64` |
+| Linux x64 | `.AppImage`、`.deb`、`.rpm` 或 `.pkg.tar.zst` | `cli-linux-x64` |
 
 `.app.tar.gz`、`.sig` 和 `latest.json` 供应用自动更新使用；macOS 手动安装请选择 DMG。
+
+### Fedora 与 Arch Linux
+
+从 Release 下载对应的桌面安装包，在下载目录运行下列命令之一。将 `<版本>` 替换为文件名中的实际版本。
+
+```bash
+# Fedora
+sudo dnf install './Oh-My-Rime_<版本>_Linux_x64.rpm'
+
+# Arch Linux / Manjaro
+sudo pacman -U './Oh-My-Rime_<版本>_Linux_x64.pkg.tar.zst'
+```
+
+Fedora 45 用户从 v4.0.3 或更早版本升级时，请先用 DNF 手动安装一次包含修复的版本。后续应用内更新会先验证 Tauri 签名，再调用 DNF 安装本地包，保留系统的签名校验策略。
+
+Arch 包可通过「检查应用更新」或再次运行 `pacman -U` 升级。手动安装只需下载 `.pkg.tar.zst`，对应的 `.tauri.sig` 供应用内更新验签使用。
 
 ### macOS 首次打开
 
