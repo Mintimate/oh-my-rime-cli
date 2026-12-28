@@ -1,4 +1,5 @@
 use std::{
+    env::consts::ARCH,
     fs::{self, Permissions},
     io::Write,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -14,15 +15,16 @@ pub(super) enum Package {
 }
 
 impl Package {
-    pub(super) fn current() -> Option<Self> {
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    pub(super) fn current_target() -> Option<&'static str> {
+        if !cfg!(target_os = "linux") {
             return None;
         }
         Self::detect(
             tauri::utils::platform::bundle_type(),
             cfg!(feature = "pacman"),
             Path::new("/usr/bin/dnf").is_file(),
-        )
+        )?
+        .target(ARCH)
     }
 
     fn detect(bundle: Option<BundleType>, pacman_build: bool, has_dnf: bool) -> Option<Self> {
@@ -35,17 +37,19 @@ impl Package {
     }
 
     // Explicit targets prevent Tauri from falling back to the generic AppImage.
-    pub(super) fn target(self) -> &'static str {
-        match self {
-            Self::Rpm => "linux-x86_64-rpm",
-            Self::Pacman => "linux-x86_64-pacman",
+    fn target(self, arch: &str) -> Option<&'static str> {
+        match (self, arch) {
+            (Self::Rpm, "x86_64") => Some("linux-x86_64-rpm"),
+            (Self::Rpm, "aarch64") => Some("linux-aarch64-rpm"),
+            (Self::Pacman, "x86_64") => Some("linux-x86_64-pacman"),
+            _ => None,
         }
     }
 
     pub(super) fn for_target(target: &str) -> Option<Self> {
         [Self::Rpm, Self::Pacman]
             .into_iter()
-            .find(|package| package.target() == target)
+            .find(|package| package.target(ARCH) == Some(target))
     }
 
     pub(super) fn install(self, bytes: &[u8]) -> Result<(), String> {
@@ -78,7 +82,10 @@ impl Package {
             ),
         };
         if !bytes.starts_with(&magic) {
-            return Err(format!("更新包格式与 {} 不匹配", self.target()));
+            return Err(format!(
+                "更新包格式与 {} 不匹配",
+                self.target(ARCH).unwrap_or(name)
+            ));
         }
 
         // Only the current user and the authorized package manager need access.
@@ -147,11 +154,21 @@ mod tests {
         for bundle in [BundleType::Deb, BundleType::AppImage] {
             assert_eq!(Package::detect(Some(bundle), true, true), None);
         }
-        assert_eq!(
-            Package::for_target("linux-x86_64-pacman"),
-            Some(Package::Pacman)
-        );
-        assert_eq!(Package::for_target("linux-x86_64-rpm"), Some(Package::Rpm));
+    }
+
+    #[test]
+    fn native_targets_require_matching_architecture_and_package() {
+        for (package, arch, key) in [
+            (Package::Rpm, "x86_64", "linux-x86_64-rpm"),
+            (Package::Rpm, "aarch64", "linux-aarch64-rpm"),
+            (Package::Pacman, "x86_64", "linux-x86_64-pacman"),
+        ] {
+            assert_eq!(package.target(arch), Some(key));
+            assert_eq!(Package::for_target(key), (ARCH == arch).then_some(package));
+        }
+        assert_eq!(Package::Rpm.target("arm"), None);
+        assert_eq!(Package::Pacman.target("aarch64"), None);
+        assert_eq!(Package::for_target("linux-aarch64-pacman"), None);
         assert_eq!(Package::for_target("linux"), None);
         assert_eq!(Package::for_target("linux-x86_64-appimage"), None);
     }

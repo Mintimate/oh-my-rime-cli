@@ -49,12 +49,15 @@ test("生成完整的跨平台 updater 清单", (t) => {
 
   assert.equal(manifest.version, "1.2.3");
   assert.equal(manifest.notes, "release notes");
-  assert.equal(Object.keys(manifest.platforms).length, 11);
-  for (const [key, suffix, signature] of [
-    ["linux-x86_64-rpm", ".rpm", ".sig"],
-    ["linux-x86_64-pacman", ".pkg.tar.zst", ".tauri.sig"],
+  assert.equal(Object.keys(manifest.platforms).length, 15);
+  for (const [key, arch, suffix, signature] of [
+    ["linux-x86_64-rpm", "x64", ".rpm", ".sig"],
+    ["linux-x86_64-pacman", "x64", ".pkg.tar.zst", ".tauri.sig"],
+    ["linux-aarch64-appimage", "arm64", ".AppImage", ".sig"],
+    ["linux-aarch64-deb", "arm64", ".deb", ".sig"],
+    ["linux-aarch64-rpm", "arm64", ".rpm", ".sig"],
   ]) {
-    const name = `Oh-My-Rime_1.2.3_Linux_x64${suffix}`;
+    const name = `Oh-My-Rime_1.2.3_Linux_${arch}${suffix}`;
     assert.deepEqual(manifest.platforms[key], {
       url: `https://github.com/Mintimate/oh-my-rime-cli/releases/download/v1.2.3/${name}`,
       signature: `signature:${name}${signature}\n`,
@@ -68,6 +71,11 @@ test("生成完整的跨平台 updater 清单", (t) => {
     manifest.platforms["linux-x86_64"],
     manifest.platforms["linux-x86_64-appimage"],
   );
+  assert.deepEqual(
+    manifest.platforms["linux-aarch64"],
+    manifest.platforms["linux-aarch64-appimage"],
+  );
+  assert.equal(manifest.platforms["linux-aarch64-pacman"], undefined);
   assert.equal(
     manifest.platforms["darwin-aarch64"].url,
     "https://github.com/Mintimate/oh-my-rime-cli/releases/download/v1.2.3/Oh-My-Rime_1.2.3_macOS_arm64.app.tar.gz",
@@ -143,6 +151,14 @@ test("版本与标签不一致时拒绝生成清单", (t) => {
 });
 
 for (const [label, mutate] of [
+  [
+    "缺少 Linux ARM64 RPM 更新签名",
+    (r) => {
+      r.assets = r.assets.filter(
+        (a) => !a.name.endsWith("Linux_arm64.rpm.sig"),
+      );
+    },
+  ],
   [
     "缺少 Pacman 更新签名",
     (r) => {

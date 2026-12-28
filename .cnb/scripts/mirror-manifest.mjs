@@ -15,6 +15,7 @@ export function expectedReleaseAssets(version) {
     "cli-macos-arm64",
     "cli-macos-x64",
     "cli-linux-x64",
+    "cli-linux-arm64",
     "cli-windows-x64.exe",
     "latest.json",
   ];

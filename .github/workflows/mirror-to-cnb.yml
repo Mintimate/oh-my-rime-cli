@@ -26,9 +26,11 @@ concurrency:
 jobs:
   sync:
     name: 同步源码或已发布标签
+    # Forks can run Test Build without pushing to Mintimate's CNB mirror.
     if: >-
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      github.event.repository.fork == false &&
+      (github.event_name != 'workflow_run' ||
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: 检出完整仓库

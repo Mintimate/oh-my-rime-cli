@@ -38,6 +38,7 @@ Choose your platform and architecture on the [Releases page](https://github.com/
 | macOS Intel | `Oh-My-Rime_<version>_macOS_x64.dmg` | `cli-macos-x64` |
 | Windows x64 | `Oh-My-Rime_<version>_Windows_x64-setup.exe` | `cli-windows-x64.exe` |
 | Linux x64 | `.AppImage`, `.deb`, `.rpm` or `.pkg.tar.zst` | `cli-linux-x64` |
+| Linux ARM64 | `.AppImage`, `.deb` or `.rpm` | `cli-linux-arm64` |
 
 The `.app.tar.gz`, `.sig` and `latest.json` files serve the application updater. Use the DMG for manual macOS installation.
 
@@ -46,7 +47,7 @@ The `.app.tar.gz`, `.sig` and `latest.json` files serve the application updater.
 Download the desktop package from Releases. In the download directory, run the command for your distribution, replacing `<version>` with the version in the file name.
 
 ```bash
-# Fedora
+# Fedora (replace x64 with arm64 on ARM64)
 sudo dnf install './Oh-My-Rime_<version>_Linux_x64.rpm'
 
 # Arch Linux / Manjaro
