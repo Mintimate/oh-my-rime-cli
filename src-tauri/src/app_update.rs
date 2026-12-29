@@ -184,8 +184,8 @@ pub async fn check_app_update(
     .map_err(|error| format!("无效的更新地址：{error}"))?;
     let builder = app.updater_builder();
     #[cfg(any(target_os = "linux", all(test, unix)))]
-    let builder = match linux::Package::current() {
-        Some(package) => builder.target(package.target()),
+    let builder = match linux::Package::current_target() {
+        Some(target) => builder.target(target),
         None => builder,
     };
     let updater = match builder

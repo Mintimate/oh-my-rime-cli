@@ -48,7 +48,7 @@ jobs:
             and .path == ".github/workflows/release.yml" and .status == "completed"
           ' run.json
           gh api "repos/${GH_REPO}/actions/runs/${BUILD_RUN_ID}/jobs?filter=latest&per_page=100" > jobs.json
-          for job in Test 'Prepare draft release' 'CLI macOS x64' 'CLI macOS arm64' 'CLI Windows x64' 'CLI Linux x64' 'macOS Intel' 'macOS Apple Silicon' 'Windows x64' 'Linux x64'; do
+          for job in Test 'Prepare draft release' 'CLI macOS x64' 'CLI macOS arm64' 'CLI Windows x64' 'CLI Linux x64' 'CLI Linux arm64' 'macOS Intel' 'macOS Apple Silicon' 'Windows x64' 'Linux x64' 'Linux arm64'; do
             jq -e --arg job "$job" '[.jobs[] | select(.name == $job and .conclusion == "success")] | length == 1' jobs.json
           done
           gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" |

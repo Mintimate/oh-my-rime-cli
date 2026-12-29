@@ -141,6 +141,13 @@ jobs:
             apple_signing_identity: ""
             asset_os: Linux
             asset_arch: x64
+          - name: Linux arm64
+            runner: ubuntu-22.04-arm
+            args: --bundles deb,rpm,appimage
+            rust_target: ""
+            apple_signing_identity: ""
+            asset_os: Linux
+            asset_arch: arm64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -191,7 +198,7 @@ jobs:
           fi
 
       - name: Build native Arch Linux package
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.asset_arch == 'x64'
         env:
           APP_VERSION: ${{ needs.prepare.outputs.app_version }}
         run: |
@@ -199,7 +206,7 @@ jobs:
           bash .github/scripts/build-pacman.sh "$APP_VERSION" src-tauri/target/release/oh-my-rime arch
 
       - name: Sign and upload Arch Linux package to draft
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.asset_arch == 'x64'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APP_VERSION: ${{ needs.prepare.outputs.app_version }}
@@ -240,6 +247,10 @@ jobs:
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             suffix: linux-x64
+          - name: Linux arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            suffix: linux-arm64
           - name: Windows x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
@@ -329,7 +340,10 @@ jobs:
             "Oh-My-Rime_${APP_VERSION}_Linux_x64.deb"
             "Oh-My-Rime_${APP_VERSION}_Linux_x64.rpm"
             "Oh-My-Rime_${APP_VERSION}_Linux_x64.pkg.tar.zst"
-            cli-macos-arm64 cli-macos-x64 cli-linux-x64 cli-windows-x64.exe
+            "Oh-My-Rime_${APP_VERSION}_Linux_arm64.AppImage"
+            "Oh-My-Rime_${APP_VERSION}_Linux_arm64.deb"
+            "Oh-My-Rime_${APP_VERSION}_Linux_arm64.rpm"
+            cli-macos-arm64 cli-macos-x64 cli-linux-x64 cli-linux-arm64 cli-windows-x64.exe
           )
           for asset in "${required_assets[@]}"; do
             jq -e --arg name "${asset}" '

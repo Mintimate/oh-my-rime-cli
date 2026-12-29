@@ -51,6 +51,22 @@ codesign --display --verbose=4 "src-tauri/target/release/bundle/macos/Oh My Rime
 
 验证应成功，默认签名信息应包含 `Signature=adhoc`。交叉编译时需在 `target/` 后加入对应的 target triple。应用自动更新所用的 `TAURI_SIGNING_PRIVATE_KEY` 需要单独配置，与这里的 macOS 签名不同，不能代替 Developer ID 签名和 Apple 公证。
 
+### Linux ARM64 构建
+
+在 fork 的默认分支合入工作流后，可从 **Actions → Test Build → Run workflow** 手动构建。下载 `linux-arm64-test` 获取 CLI 和未签名的桌面测试包，无需发布私钥。解压后用 `chmod +x` 为 CLI 和 AppImage 恢复执行权限。
+
+在 ARM64 Ubuntu 22.04 上安装 Rust stable、Node.js 22.12+ 及下列依赖后，可以在仓库根目录原生构建。GitHub Actions 使用 `ubuntu-22.04-arm`。CLI 与桌面端共用 Cargo 依赖，单独编译 CLI 时也需要 GTK 和 WebKitGTK 开发包。
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features cli --bin oh-my-rime-cli
+npm ci
+npm run build -- --bundles deb,rpm,appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+可执行文件位于 `src-tauri/target/release/`，桌面安装包位于其 `bundle/` 子目录。发布文件名使用 `arm64`，更新清单使用 `linux-aarch64` 及各安装格式对应的键。Arch Linux 包仅提供 x64 版本。
+
 ### Arch Linux 打包
 
 在 x86_64 Linux 上安装 Docker 和 Tauri 构建依赖后，在仓库根目录执行以下命令。
@@ -106,7 +122,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --features cli --bin oh-my-rime-c
 
 - GitHub 为源码及安装包构建来源。合并到 `main` 后，`同步到 CNB` 工作流把源码同步到 `Mintimate/rime/oh-my-rime-cli`。
 - `Release` 工作流成功公开版本后，再同步该版本标签，触发 CNB 的 `.cnb.yml`。
-- CNB 拉取 21 个产物（9 个安装包、4 个 CLI、7 个签名及更新清单），再次验签，改写清单下载地址，上传齐全后才公开 CNB Release。
+- CNB 拉取 28 个产物（12 个安装包、5 个 CLI、10 个签名及更新清单），再次验签，改写清单下载地址，上传齐全后才公开 CNB Release。
 - GitHub 仓库需要 `CNB_GIT_PASSWORD` Actions Secret。CNB 构建使用平台提供的 `CNB_TOKEN` 上传附件，不需要复制 updater 私钥。
 - 同步采用普通推送，遇到 CNB 分支分叉或同名标签冲突会失败，不会强制覆盖历史。
 - 附件上传后逐个通过下载接口验证 SHA-256，包括 `latest.json`；不依赖 Release 汇总接口的附件列表。短暂不可见会有限重试，校验失败仍保留草稿。

@@ -42,6 +42,24 @@ export const TARGETS = [
     suffix: ".rpm",
   },
   {
+    keys: ["linux-aarch64", "linux-aarch64-appimage"],
+    os: "Linux",
+    arch: "arm64",
+    suffix: ".AppImage",
+  },
+  {
+    keys: ["linux-aarch64-deb"],
+    os: "Linux",
+    arch: "arm64",
+    suffix: ".deb",
+  },
+  {
+    keys: ["linux-aarch64-rpm"],
+    os: "Linux",
+    arch: "arm64",
+    suffix: ".rpm",
+  },
+  {
     keys: ["linux-x86_64-pacman"],
     os: "Linux",
     arch: "x64",

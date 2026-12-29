@@ -35,7 +35,7 @@ function fixture(t) {
   return { directory, version, manifest };
 }
 
-test("镜像全部 21 个产物且只替换下载地址", (t) => {
+test("镜像全部 28 个产物且只替换下载地址", (t) => {
   const { directory, version, manifest } = fixture(t);
   const mirrored = mirrorManifest(
     manifest,
@@ -43,8 +43,8 @@ test("镜像全部 21 个产物且只替换下载地址", (t) => {
     "Mintimate/rime/oh-my-rime-cli",
     directory,
   );
-  assert.equal(expectedReleaseAssets(version).length, 21);
-  assert.equal(Object.keys(mirrored.platforms).length, 11);
+  assert.equal(expectedReleaseAssets(version).length, 28);
+  assert.equal(Object.keys(mirrored.platforms).length, 15);
   assert.ok(
     mirrored.platforms["linux-x86_64-pacman"].url.endsWith(".pkg.tar.zst"),
   );
@@ -67,11 +67,13 @@ test("拒绝将 Arch 的 OpenPGP 签名作为 Tauri 更新签名", (t) => {
   assert.throws(() => mirrorManifest(manifest, version, "repo", directory));
 });
 
-test("缺少 CLI 时拒绝镜像", (t) => {
-  const { directory, version, manifest } = fixture(t);
-  rmSync(join(directory, "cli-linux-x64"));
-  assert.throws(() => mirrorManifest(manifest, version, "repo", directory));
-});
+for (const cli of ["cli-linux-x64", "cli-linux-arm64"]) {
+  test(`缺少 ${cli} 时拒绝镜像`, (t) => {
+    const { directory, version, manifest } = fixture(t);
+    rmSync(join(directory, cli));
+    assert.throws(() => mirrorManifest(manifest, version, "repo", directory));
+  });
+}
 
 test("更新包 URL 或签名不一致时拒绝镜像", (t) => {
   const { directory, version, manifest } = fixture(t);

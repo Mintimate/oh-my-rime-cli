@@ -60,6 +60,7 @@
 | macOS Intel | `Oh-My-Rime_<版本>_macOS_x64.dmg` | `cli-macos-x64` |
 | Windows x64 | `Oh-My-Rime_<版本>_Windows_x64-setup.exe` | `cli-windows-x64.exe` |
 | Linux x64 | `.AppImage`、`.deb`、`.rpm` 或 `.pkg.tar.zst` | `cli-linux-x64` |
+| Linux ARM64 | `.AppImage`、`.deb` 或 `.rpm` | `cli-linux-arm64` |
 
 `.app.tar.gz`、`.sig` 和 `latest.json` 供应用自动更新使用；macOS 手动安装请选择 DMG。
 
@@ -68,7 +69,7 @@
 从 Release 下载对应的桌面安装包，在下载目录运行下列命令之一。将 `<版本>` 替换为文件名中的实际版本。
 
 ```bash
-# Fedora
+# Fedora（ARM64 请将 x64 换成 arm64）
 sudo dnf install './Oh-My-Rime_<版本>_Linux_x64.rpm'
 
 # Arch Linux / Manjaro

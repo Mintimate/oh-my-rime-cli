@@ -1,6 +1,7 @@
 name: Test Build
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, master, rust-ui]
   pull_request:
@@ -8,7 +9,11 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,7 +34,36 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo test --manifest-path src-tauri/Cargo.toml --features cli
       - run: cargo build --manifest-path src-tauri/Cargo.toml --release --features cli --bin oh-my-rime-cli
+      - name: Smoke test the native Linux ARM64 CLI
+        if: runner.arch == 'ARM64'
+        run: |
+          cli=src-tauri/target/release/oh-my-rime-cli
+          LC_ALL=C readelf -h "$cli" | grep -E 'Machine: +AArch64'
+          timeout 10s "$cli" <<< q
+      - name: Build and check unsigned Linux ARM64 bundles
+        if: runner.arch == 'ARM64'
+        run: |
+          sudo apt-get install -y rpm
+          npm run build -- --bundles deb,rpm,appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          cd src-tauri/target/release
+          LC_ALL=C readelf -h oh-my-rime | grep -E 'Machine: +AArch64'
+          test "$(dpkg-deb -f bundle/deb/*.deb Architecture)" = arm64
+          test "$(rpm -qp --qf '%{ARCH}' bundle/rpm/*.rpm)" = aarch64
+          LC_ALL=C readelf -h bundle/appimage/*.AppImage | grep -E 'Machine: +AArch64'
+      - name: Upload Linux ARM64 test build
+        if: github.event_name == 'workflow_dispatch' && runner.arch == 'ARM64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-test
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            src-tauri/target/release/oh-my-rime-cli
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
       - name: Build and check Arch Linux package without release credentials
+        if: runner.arch == 'X64'
         run: |
           npm run tauri -- build --no-bundle --features pacman
           version="$(node -p 'require("./package.json").version')"
