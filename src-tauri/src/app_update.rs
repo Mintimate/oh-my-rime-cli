@@ -6,9 +6,9 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
+mod source;
+use source::UpdateSource;
 
-const RELEASES_API: &str =
-    "https://api.github.com/repos/Mintimate/oh-my-rime-cli/releases?per_page=100";
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -48,8 +48,13 @@ fn select_release(releases: &[Release], include_prerelease: bool) -> Option<(&Re
         .max_by(|a, b| a.1.cmp(&b.1))
 }
 
+struct PendingUpdate {
+    update: Update,
+    mirror: Option<reqwest::Url>,
+}
+
 pub struct AppUpdateState {
-    pending: Mutex<Option<Update>>,
+    pending: Mutex<Option<PendingUpdate>>,
     pub task_gate: tokio::sync::Mutex<()>,
     operation_gate: tokio::sync::Mutex<()>,
 }
@@ -73,7 +78,7 @@ impl AppUpdateState {
         Ok(())
     }
 
-    fn store_pending(&self, update: Update) -> Result<(), String> {
+    fn store_pending(&self, update: PendingUpdate) -> Result<(), String> {
         *self
             .pending
             .lock()
@@ -81,7 +86,7 @@ impl AppUpdateState {
         Ok(())
     }
 
-    fn take_pending(&self) -> Result<Update, String> {
+    fn take_pending(&self) -> Result<PendingUpdate, String> {
         self.pending
             .lock()
             .map_err(|error| format!("更新状态锁已失效: {error}"))?
@@ -104,6 +109,7 @@ pub enum AppUpdateStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AppUpdateCheckResult {
     pub status: AppUpdateStatus,
+    pub source: Option<UpdateSource>,
     pub current_version: String,
     pub version: Option<String>,
     pub body: Option<String>,
@@ -114,6 +120,7 @@ pub struct AppUpdateCheckResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", content = "data", rename_all = "camelCase")]
 enum AppUpdateEvent {
+    SwitchedToCnb,
     #[serde(rename_all = "camelCase")]
     Started {
         content_length: Option<u64>,
@@ -128,6 +135,7 @@ enum AppUpdateEvent {
 fn result(status: AppUpdateStatus, reason: Option<String>) -> AppUpdateCheckResult {
     AppUpdateCheckResult {
         status,
+        source: None,
         current_version: env!("CARGO_PKG_VERSION").to_string(),
         version: None,
         body: None,
@@ -146,6 +154,7 @@ pub async fn check_app_update(
     app: AppHandle,
     state: State<'_, AppUpdateState>,
     include_prerelease: bool,
+    source: Option<UpdateSource>,
 ) -> Result<AppUpdateCheckResult, String> {
     let _guard = state.operation_gate.lock().await;
     state.clear_pending()?;
@@ -160,81 +169,65 @@ pub async fn check_app_update(
         Err(reason) => return Ok(result(AppUpdateStatus::Unsupported, Some(reason))),
     };
 
-    let releases = reqwest::Client::builder()
-        .user_agent(concat!("oh-my-rime/", env!("CARGO_PKG_VERSION")))
-        .timeout(UPDATE_CHECK_TIMEOUT)
-        .build()
-        .map_err(|error| error.to_string())?
-        .get(RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|error| format!("无法连接 GitHub：{error}"))?
-        .error_for_status()
-        .map_err(|error| format!("GitHub 更新检查失败：{error}"))?
-        .json::<Vec<Release>>()
-        .await
-        .map_err(|error| format!("无法读取发布列表：{error}"))?;
-    let Some((release, version)) = select_release(&releases, include_prerelease) else {
-        return Ok(result(AppUpdateStatus::NoRelease, None));
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("valid package version");
+    let (provider, version) = source::discover(source, |provider| {
+        provider.lookup(&current, include_prerelease, source.is_none())
+    })
+    .await?;
+    let Some(version) = version else {
+        return Ok(AppUpdateCheckResult {
+            source: Some(provider),
+            ..result(AppUpdateStatus::NoRelease, None)
+        });
     };
-    if version <= Version::parse(env!("CARGO_PKG_VERSION")).expect("valid package version") {
-        return Ok(result(AppUpdateStatus::UpToDate, None));
+    if version <= current {
+        return Ok(AppUpdateCheckResult {
+            source: Some(provider),
+            ..result(AppUpdateStatus::UpToDate, None)
+        });
     }
-    let endpoint = format!(
-        "https://github.com/Mintimate/oh-my-rime-cli/releases/download/{}/latest.json",
-        release.tag_name
-    )
-    .parse()
-    .map_err(|error| format!("无效的更新地址：{error}"))?;
+
+    // Pin both manifests to the selected version, even during mirror sync.
+    let providers = source::manifest_sources(source, provider);
+    let endpoints = providers.iter().map(|p| p.manifest(&version)).collect();
     let builder = app.updater_builder();
     #[cfg(any(target_os = "linux", all(test, unix)))]
     let builder = match target {
         Some(target) => builder.target(target),
         None => builder,
     };
-    let updater = match builder
-        .endpoints(vec![endpoint])
+    let updater = builder
+        .configure_client(|client| client.connect_timeout(Duration::from_secs(10)))
+        .endpoints(endpoints)
         .and_then(|builder| builder.timeout(UPDATE_CHECK_TIMEOUT).build())
-    {
-        Ok(updater) => updater,
-        Err(error) => {
-            state.clear_pending()?;
-            return Ok(result(AppUpdateStatus::Error, Some(error.to_string())));
+        .map_err(|err| format!("无法初始化更新检查：{err}"))?;
+    let mut update = match updater.check().await {
+        Ok(Some(update)) => update,
+        Ok(None) => return Err("更新清单与发布版本不一致，请重新检查".into()),
+        Err(_) => {
+            return Ok(result(
+                AppUpdateStatus::Error,
+                Some("未能获取当前平台的更新清单。请切换更新源或稍后重试。".into()),
+            ))
         }
     };
-
-    let update = match updater.check().await {
-        Ok(update) => update,
-        Err(error) => {
-            state.clear_pending()?;
-            return Ok(result(AppUpdateStatus::Error, Some(error.to_string())));
-        }
-    };
-
-    let Some(mut update) = update else {
-        state.clear_pending()?;
-        return Ok(result(AppUpdateStatus::UpToDate, None));
-    };
-
     if update.version != version.to_string() {
         return Err("更新清单版本与发布标签不一致".into());
     }
 
-    // GitHub Release assets can be much larger than the update manifest and may
-    // be downloaded through a slower redirected CDN. Keep checks responsive,
-    // but allow enough time for the signed application package itself.
+    let (actual, mirror) = source::package_urls(providers, &version, &update.download_url)?;
     update.timeout = Some(UPDATE_DOWNLOAD_TIMEOUT);
 
     let check_result = AppUpdateCheckResult {
         status: AppUpdateStatus::Available,
+        source: Some(actual),
         current_version: update.current_version.clone(),
         version: Some(update.version.clone()),
         body: update.body.clone(),
         date: update.date.as_ref().map(ToString::to_string),
         reason: None,
     };
-    state.store_pending(update)?;
+    state.store_pending(PendingUpdate { update, mirror })?;
     Ok(check_result)
 }
 
@@ -248,48 +241,61 @@ pub async fn install_app_update(
         .task_gate
         .try_lock()
         .map_err(|_| "正在更新 Rime 配置，请等待任务完成后再安装应用更新".to_string())?;
-    let update = state.take_pending()?;
-    let app_for_started = app.clone();
-    let app_for_progress = app.clone();
-    let app_for_finished = app.clone();
-    let mut started = false;
+    let mut pending = state.take_pending()?;
+    let bytes = loop {
+        match download(&app, &pending.update).await {
+            Ok(bytes) => break bytes,
+            Err(error) => {
+                // Reuse the same version, platform and signature. Verification
+                // errors and installation failures never trigger another attempt.
+                if source::can_retry_download(&error) {
+                    if let Some(url) = pending.mirror.take() {
+                        pending.update.download_url = url;
+                        let _ = app.emit("app-update-event", AppUpdateEvent::SwitchedToCnb);
+                        continue;
+                    }
+                }
+                state.store_pending(pending)?;
+                return Err(if source::can_retry_download(&error) {
+                    "下载更新包失败，请检查网络或切换更新源。".into()
+                } else {
+                    format!("更新包验证失败：{error}")
+                });
+            }
+        }
+    };
 
-    let download = update
+    // Tauri verifies the original updater signature before returning the bytes.
+    if let Err(error) = install_verified(&pending.update, bytes).await {
+        state.store_pending(pending)?;
+        return Err(error);
+    }
+    app.request_restart();
+    Ok(true)
+}
+
+async fn download(app: &AppHandle, update: &Update) -> tauri_plugin_updater::Result<Vec<u8>> {
+    let mut started = false;
+    update
         .download(
-            move |chunk_length, content_length| {
+            |chunk_length, content_length| {
                 if !started {
-                    let _ = app_for_started.emit(
+                    let _ = app.emit(
                         "app-update-event",
                         AppUpdateEvent::Started { content_length },
                     );
                     started = true;
                 }
-                let _ = app_for_progress.emit(
+                let _ = app.emit(
                     "app-update-event",
                     AppUpdateEvent::Progress { chunk_length },
                 );
             },
-            move || {
-                let _ = app_for_finished.emit("app-update-event", AppUpdateEvent::Finished);
+            || {
+                let _ = app.emit("app-update-event", AppUpdateEvent::Finished);
             },
         )
-        .await;
-
-    let bytes = match download {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            state.store_pending(update)?;
-            return Err(error.to_string());
-        }
-    };
-
-    // download() has verified the updater signature before returning the bytes.
-    if let Err(error) = install_verified(&update, bytes).await {
-        state.store_pending(update)?;
-        return Err(error);
-    }
-    app.request_restart();
-    Ok(true)
+        .await
 }
 
 async fn install_verified(update: &Update, bytes: Vec<u8>) -> Result<(), String> {

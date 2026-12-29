@@ -14,14 +14,23 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+const sources = [
+  { id: "auto", label: "自动" },
+  { id: "github", label: "GitHub" },
+  { id: "cnb", label: "CNB 镜像" },
+] as const;
+type Source = (typeof sources)[number]["id"];
+
 type CheckResult = {
   status: "unsupported" | "upToDate" | "noRelease" | "available" | "error";
+  source: Exclude<Source, "auto"> | null;
   currentVersion: string;
   version: string | null;
   body: string | null;
   reason: string | null;
 };
 type UpdateEvent =
+  | { event: "switchedToCnb" }
   | { event: "started"; data: { contentLength: number | null } }
   | { event: "progress"; data: { chunkLength: number } }
   | { event: "finished" };
@@ -42,6 +51,10 @@ export function AppUpdate({
   rimeRunning: boolean;
   onInstallingChange: (value: boolean) => void;
 }) {
+  const [source, setSource] = useState<Source>(() => {
+    const saved = localStorage.getItem("omr-update-source");
+    return saved === "github" || saved === "cnb" ? saved : "auto";
+  });
   const [includePrerelease, setIncludePrerelease] = useState(() => {
     const saved = localStorage.getItem("omr-update-prerelease");
     return saved === null ? currentVersion.includes("-") : saved === "true";
@@ -58,10 +71,12 @@ export function AppUpdate({
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const busy = useRef(false);
+  const scheduledCheck = useRef<number>();
 
   const checkUpdate = useCallback(
     async (silent = false) => {
       if (busy.current) return;
+      window.clearTimeout(scheduledCheck.current);
       busy.current = true;
       setChecking(true);
       setError("");
@@ -70,6 +85,7 @@ export function AppUpdate({
       try {
         const next = await invoke<CheckResult>("check_app_update", {
           includePrerelease,
+          source: source === "auto" ? null : source,
         });
         setResult(next);
         if (next.status === "error")
@@ -81,20 +97,27 @@ export function AppUpdate({
         setChecking(false);
       }
     },
-    [includePrerelease],
+    [includePrerelease, source],
   );
 
   useEffect(() => {
     localStorage.setItem("omr-update-prerelease", String(includePrerelease));
-    const timer = window.setTimeout(() => void checkUpdate(true), 1500);
-    return () => window.clearTimeout(timer);
-  }, [includePrerelease, checkUpdate]);
+    localStorage.setItem("omr-update-source", source);
+    scheduledCheck.current = window.setTimeout(
+      () => void checkUpdate(true),
+      dialog.current?.open ? 0 : 1500,
+    );
+    return () => window.clearTimeout(scheduledCheck.current);
+  }, [includePrerelease, source, checkUpdate]);
 
   useEffect(() => {
     let disposed = false;
     let stop: (() => void) | undefined;
     void listen<UpdateEvent>("app-update-event", ({ payload }) => {
-      if (payload.event === "started") {
+      if (payload.event === "switchedToCnb") {
+        setResult((previous) => previous && { ...previous, source: "cnb" });
+        setProgress({ downloaded: 0, total: 0, finished: false });
+      } else if (payload.event === "started") {
         setProgress({
           downloaded: 0,
           total: payload.data.contentLength ?? 0,
@@ -150,6 +173,14 @@ export function AppUpdate({
 
   const available = result?.status === "available";
   const channelLabel = includePrerelease ? "正式版和测试版" : "正式版";
+  const sourceHint =
+    source === "auto"
+      ? result?.source === "cnb"
+        ? "GitHub 暂不可用，已自动切换至 CNB 镜像"
+        : "优先使用 GitHub，检查或下载失败时自动切换至 CNB 镜像"
+      : source === "cnb"
+        ? "通过 CNB 镜像检查版本并下载更新包"
+        : "仅通过 GitHub 检查版本并下载更新包";
   const percentage =
     progress.total > 0
       ? Math.min(100, (progress.downloaded / progress.total) * 100)
@@ -205,25 +236,55 @@ export function AppUpdate({
           </button>
         </div>
 
-        <label className="update-channel">
-          <span className="update-channel-copy">
-            <strong>接收测试版</strong>
-            <small>开启后同时检查正式版和测试版更新</small>
-          </span>
-          <span className="toggle-switch">
-            <input
-              type="checkbox"
-              checked={includePrerelease}
-              disabled={checking || installing}
-              onChange={(event) => {
-                setIncludePrerelease(event.target.checked);
-                setResult(null);
-                setError("");
-              }}
-            />
-            <span className="toggle-track" aria-hidden="true" />
-          </span>
-        </label>
+        <div className="update-preferences">
+          <div className="update-source">
+            <div className="update-source-row">
+              <strong>更新源</strong>
+              <div
+                className="update-source-options"
+                role="group"
+                aria-label="更新源"
+              >
+                {sources.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={id === source}
+                    disabled={checking || installing}
+                    onClick={() => {
+                      if (source === id) return;
+                      setResult(null);
+                      setError("");
+                      setSource(id);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <small role="status">{sourceHint}</small>
+          </div>
+          <label className="update-channel">
+            <span className="update-channel-copy">
+              <strong>接收测试版</strong>
+              <small>开启后同时检查正式版和测试版更新</small>
+            </span>
+            <span className="toggle-switch">
+              <input
+                type="checkbox"
+                checked={includePrerelease}
+                disabled={checking || installing}
+                onChange={(event) => {
+                  setIncludePrerelease(event.target.checked);
+                  setResult(null);
+                  setError("");
+                }}
+              />
+              <span className="toggle-track" aria-hidden="true" />
+            </span>
+          </label>
+        </div>
 
         <div className="app-update-message" role="status">
           {checking && (
@@ -245,7 +306,10 @@ export function AppUpdate({
               </span>
               <div className="status-copy">
                 <strong>当前已是最新版本</strong>
-                <p>已检查{channelLabel}更新</p>
+                <p>
+                  已通过 {result.source === "cnb" ? "CNB 镜像" : "GitHub"} 检查
+                  {channelLabel}更新
+                </p>
               </div>
             </div>
           )}

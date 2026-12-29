@@ -94,6 +94,8 @@ The app checks for updates at startup. Click **检查应用更新** in the sideb
 This screenshot shows the real state with no available update; it does not simulate a release or download progress.
 
 - Stable installations default to stable releases; prerelease installations default to including prereleases on first use. Toggle **接收测试版** to change this preference.
+- **更新源** defaults to **自动** (Auto). The app tries GitHub first and falls back to CNB if GitHub rate-limits requests or cannot be reached. Selecting **GitHub** or **CNB 镜像** pins both checks and downloads to that source. The choice is saved locally.
+- CNB works without a GitHub connection or a CNB account. Newly published releases may take a little longer to appear on the mirror. Both sources use the same signing key. Signature failures stop installation.
 - Only releases with updater manifests are considered, excluding older Go packages.
 - Network failures do not block other functionality; retry the check later.
 - Older versions without updater support need one manual installation. The standalone CLI must still be updated manually.
@@ -136,7 +138,7 @@ Run `npm ci` to install the development dependencies. Then run `npm run bump <ve
 
 GitHub Actions builds the installers and CLI, signs updater packages, generates `latest.json`, and verifies the uploaded packages before publishing. Configure the `TAURI_SIGNING_PRIVATE_KEY` repository Secret; encrypted keys also require their password. Never commit the private key, and retain the same signing key for future updates.
 
-After a successful GitHub release, Actions mirrors its tag to CNB. The `.cnb.yml` pipeline downloads and verifies the same installers, CLI files and signatures before publishing them on CNB. In-app updates currently use GitHub; CNB provides mirror downloads.
+After a successful GitHub release, Actions mirrors its tag to CNB. The `.cnb.yml` pipeline downloads and verifies the same installers, CLI files and signatures before publishing them on CNB. The desktop updater can use either source.
 
 See the [signed release guide](GUI_README.md#发布签名更新) for details.
 

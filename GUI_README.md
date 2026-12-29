@@ -116,8 +116,11 @@ Web 预览可以读取与 `index.html` 同目录的 `model-check.json`。将上�
 桌面端启动后自动检查新版本，左下角的“检查应用更新”可手动检查。发现更新后可以查看版本说明，点击“下载并安装”；应用会验证签名，安装成功后重新启动。Rime 配置更新进行中不能安装应用更新，失败时可重试。
 
 - 默认接收正式版；测试版安装包首次运行默认接收测试版。可以在更新窗口切换“接收测试版”，选择会保存在本机。
-- 更新检查读取 GitHub 最近 100 个 Release，只选择带 `latest.json` 的发布，并按 SemVer 比较版本。旧 Go 版 `v3.0.0` 没有该清单，不会作为 Rust 桌面端更新。
-- 网络错误或 GitHub 限流不会阻止使用应用，手动检查时会显示错误。开发模式不安装更新。
+- 「更新源」和「接收测试版」分别保存在本机。切换任一选项后会重新检查。开发模式不安装更新。
+- **自动** 模式优先使用 GitHub。GitHub 版本查询被限流或连接失败时，自动改用 CNB。已选定版本后，清单和下载的备用地址会锁定在同一个版本。安装包下载遇到网络错误时可从 CNB 重试一次，沿用原签名，验签或安装失败时停止。
+- **GitHub** 模式只使用 GitHub 的发布渠道，从最近 100 个 Release 中选择带 `latest.json` 的版本，按 SemVer 比较版本号。
+- **CNB 镜像** 模式独立读取[正式版清单](https://cnb.cool/Mintimate/rime/oh-my-rime-cli/-/releases/latest/download/latest.json)，无需登录。开启测试版后还会读取 CNB 公开的 Git 标签，按 SemVer 从新到旧核对至多 5 个更新的候选标签，跳过尚未发布清单的版本。检查和下载均不依赖 GitHub API。
+- 联网验签测试可通过 `cargo test --manifest-path src-tauri/Cargo.toml --lib public_cnb_download_and_verify -- --ignored --nocapture` 单独运行。它会下载当前平台的更新包并在内存中验签，不执行安装。
 - macOS 建议从 DMG 拖到“应用程序”后运行，不要直接在只读 DMG 中安装更新。
 - Linux 按安装格式选择更新包。RPM 在有 DNF 的系统上使用 DNF，Arch 包使用 pacman。两者均在 Tauri 验签后通过 `pkexec` 请求一次系统授权。取消、权限不足或本地包策略拒绝时，应用会显示错误并停止安装。AppImage、deb 和没有 DNF 的 RPM 系统继续使用 Tauri 安装流程。
 - Tauri 的 `.sig` 供应用验签使用。若管理员要求本地包具有可信的 OpenPGP 签名，原生包管理器仍可能拒绝安装。此时可选用 AppImage。
@@ -143,4 +146,4 @@ Web 预览可以读取与 `index.html` 同目录的 `model-check.json`。将上�
 - 附件上传后逐个通过下载接口验证 SHA-256，包括 `latest.json`；不依赖 Release 汇总接口的附件列表。短暂不可见会有限重试，校验失败仍保留草稿。
 - 如果镜像脚本在发布后修复，应在 CNB 选择 **main → 手动运行（web_trigger）**：使用 main 的新脚本恢复 `tauri.conf.json` 中当前版本的镜像，不修改公开标签。直接重跑旧标签仍会使用旧脚本。
 - 恢复历史版本时，草稿校验和 CNB 镜像按标签选择产物清单。v4.0.4 和此前已有的 v4.0.x 标签各校验原有的 21 个附件。新版本和新候选版均须包含 Linux ARM64 的两个构建任务和全部 28 个附件，缺少产物时不会自动降级。
-- 应用内更新目前从 GitHub 检查。CNB 镜像更新清单保留原签名，仅替换下载 URL。
+- CNB 镜像更新清单保留原签名，仅替换下载 URL。两种更新源使用同一公钥。

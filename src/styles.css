@@ -1084,41 +1084,86 @@ pre {
   color: #e6eaf2;
   background: #2a3140;
 }
+.update-preferences {
+  --update-line: #e6ebf4;
+  --update-accent: #3266d4;
+  --update-muted: #67758e;
+  --update-track: #e9eef7;
+  --update-selected: #fff;
+  margin-top: 18px;
+  padding: 0 14px;
+  border: 1px solid var(--update-line);
+  border-radius: 12px;
+  background: #f7f9fd;
+}
+[data-theme="dark"] .update-preferences {
+  --update-line: #364052;
+  --update-accent: #a5c4ff;
+  --update-muted: #aebad0;
+  --update-track: #191f29;
+  --update-selected: #35415a;
+  background: #232936;
+}
+.update-source {
+  padding: 10px 0 12px;
+}
+.update-source-row,
 .update-channel {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  margin-top: 18px;
-  padding: 12px 14px;
-  border: 1px solid #e6ebf4;
-  border-radius: 12px;
-  background: #f7f9fd;
+}
+.update-source-options {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--update-track);
+}
+.update-source-options button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--update-muted);
+  background: transparent;
+  white-space: nowrap;
+}
+.update-source-options button[aria-pressed="true"] {
+  background: var(--update-selected);
+  box-shadow: 0 1px 4px #1d263515;
+  font-weight: 600;
+  color: var(--update-accent);
+}
+.update-source-options button:not(:disabled):hover {
+  color: var(--update-accent);
+}
+.update-source-options button:focus-visible {
+  outline: 2px solid var(--update-accent);
+  outline-offset: 1px;
+}
+.update-source small {
+  display: block;
+  margin-top: 6px;
+}
+.update-channel {
+  padding: 12px 0;
+  border-top: 1px solid var(--update-line);
   cursor: pointer;
   user-select: none;
-  transition: border-color 0.16s ease;
-}
-.update-channel:hover {
-  border-color: #cdd9f0;
-}
-[data-theme="dark"] .update-channel {
-  border-color: #2e3647;
-  background: #232936;
-}
-[data-theme="dark"] .update-channel:hover {
-  border-color: #3f4e6d;
 }
 .update-channel-copy {
   display: grid;
   gap: 3px;
   min-width: 0;
 }
-.update-channel-copy strong {
+.update-preferences strong {
   font-size: 13px;
   font-weight: 600;
 }
-.update-channel-copy small {
-  color: #8691a3;
+.update-preferences small {
+  color: var(--update-muted);
   font-size: 11px;
   line-height: 1.4;
 }
