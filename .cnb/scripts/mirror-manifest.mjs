@@ -2,9 +2,10 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  TARGETS,
   assetName,
   expectedUpdaterAssetNames,
+  requiresLinuxArm64,
+  targetsForVersion,
 } from "../../.github/scripts/generate-updater-manifest.mjs";
 
 export function expectedReleaseAssets(version) {
@@ -15,7 +16,7 @@ export function expectedReleaseAssets(version) {
     "cli-macos-arm64",
     "cli-macos-x64",
     "cli-linux-x64",
-    "cli-linux-arm64",
+    ...(requiresLinuxArm64(version) ? ["cli-linux-arm64"] : []),
     "cli-windows-x64.exe",
     "latest.json",
   ];
@@ -32,7 +33,7 @@ export function mirrorManifest(manifest, version, repo, directory) {
     }
   }
   const platforms = {};
-  for (const target of TARGETS) {
+  for (const target of targetsForVersion(version)) {
     const name = assetName(version, target);
     const signature = readFileSync(
       join(directory, assetName(version, target, true)),

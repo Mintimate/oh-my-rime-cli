@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const TARGETS = [
+const COMMON_TARGETS = [
   {
     keys: ["darwin-aarch64", "darwin-aarch64-app"],
     os: "macOS",
@@ -41,6 +41,19 @@ export const TARGETS = [
     arch: "x64",
     suffix: ".rpm",
   },
+];
+
+const PACMAN = {
+  keys: ["linux-x86_64-pacman"],
+  os: "Linux",
+  arch: "x64",
+  suffix: ".pkg.tar.zst",
+  // Pacman reserves the adjacent .sig for a native OpenPGP signature.
+  signatureSuffix: ".tauri.sig",
+};
+
+export const TARGETS = [
+  ...COMMON_TARGETS,
   {
     keys: ["linux-aarch64", "linux-aarch64-appimage"],
     os: "Linux",
@@ -59,15 +72,42 @@ export const TARGETS = [
     arch: "arm64",
     suffix: ".rpm",
   },
-  {
-    keys: ["linux-x86_64-pacman"],
-    os: "Linux",
-    arch: "x64",
-    suffix: ".pkg.tar.zst",
-    // Pacman reserves the adjacent .sig for a native OpenPGP signature.
-    signatureSuffix: ".tauri.sig",
-  },
+  PACMAN,
 ];
+
+// Only known historical tags may use a smaller asset set. Never infer a
+// release's requirements from the files or jobs that happened to succeed.
+const PRE_PACMAN = new Set([
+  "4.0.0",
+  "4.0.1",
+  "4.0.2",
+  "4.0.3-rc.1",
+  "4.0.3-rc.2",
+  "4.0.3",
+]);
+
+export function targetsForVersion(version) {
+  if (version === "4.0.4") return [...COMMON_TARGETS, PACMAN];
+  if (PRE_PACMAN.has(version)) {
+    // Historical release verification only. New Windows builds are NSIS-only.
+    return [
+      ...COMMON_TARGETS,
+      {
+        keys: ["windows-x86_64-msi"],
+        os: "Windows",
+        arch: "x64",
+        suffix: ".msi",
+      },
+    ];
+  }
+  return TARGETS;
+}
+
+export function requiresLinuxArm64(version) {
+  return targetsForVersion(version).some(
+    (target) => target.os === "Linux" && target.arch === "arm64",
+  );
+}
 
 export function assetName(version, target, signature = false) {
   const name = `Oh-My-Rime_${version}_${target.os}_${target.arch}${target.suffix}`;
@@ -111,7 +151,7 @@ function findUniqueAsset(release, expectedName) {
 }
 
 export function expectedUpdaterAssetNames(version) {
-  return TARGETS.flatMap((target) => [
+  return targetsForVersion(version).flatMap((target) => [
     assetName(version, target),
     assetName(version, target, true),
   ]);
@@ -135,7 +175,7 @@ export function generateUpdaterManifest({
   }
 
   const platforms = {};
-  for (const target of TARGETS) {
+  for (const target of targetsForVersion(version)) {
     const bundleName = assetName(version, target);
     const signatureName = assetName(version, target, true);
     const bundle = findUniqueAsset(release, bundleName);

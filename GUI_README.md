@@ -127,4 +127,5 @@ cargo run --manifest-path src-tauri/Cargo.toml --features cli --bin oh-my-rime-c
 - 同步采用普通推送，遇到 CNB 分支分叉或同名标签冲突会失败，不会强制覆盖历史。
 - 附件上传后逐个通过下载接口验证 SHA-256，包括 `latest.json`；不依赖 Release 汇总接口的附件列表。短暂不可见会有限重试，校验失败仍保留草稿。
 - 如果镜像脚本在发布后修复，应在 CNB 选择 **main → 手动运行（web_trigger）**：使用 main 的新脚本恢复 `tauri.conf.json` 中当前版本的镜像，不修改公开标签。直接重跑旧标签仍会使用旧脚本。
+- 恢复历史版本时，草稿校验和 CNB 镜像按标签选择产物清单。v4.0.4 和此前已有的 v4.0.x 标签各校验原有的 21 个附件。新版本和新候选版均须包含 Linux ARM64 的两个构建任务和全部 28 个附件，缺少产物时不会自动降级。
 - 应用内更新目前从 GitHub 检查。CNB 镜像更新清单保留原签名，仅替换下载 URL。
