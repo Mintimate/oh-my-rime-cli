@@ -9,11 +9,11 @@ import {
   verifyReleaseAssets,
 } from "../../.cnb/scripts/verify-release-assets.mjs";
 
-function fixture(t) {
+function fixture(t, version = "4.0.5") {
   const directory = mkdtempSync(join(tmpdir(), "omr-cnb-verify-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const contents = new Map(
-    expectedReleaseAssets("4.0.0").map((name) => [
+    expectedReleaseAssets(version).map((name) => [
       name,
       Buffer.from(`文件:${name}`),
     ]),
@@ -24,7 +24,7 @@ function fixture(t) {
     directory,
     contents,
     repo: "Mintimate/rime/oh-my-rime-cli",
-    tag: "v4.0.0",
+    tag: `v${version}`,
     token: "fixture-token",
   };
 }
@@ -39,7 +39,7 @@ test("不依赖汇总列表，直接验证全部 28 个附件，包括 latest.js
       const u = new URL(url);
       const name = decodeURIComponent(u.pathname.split("/").at(-1));
       if (u.host === "api.cnb.cool") {
-        assert.ok(u.pathname.includes("/releases/download/v4.0.0/"));
+        assert.ok(u.pathname.includes(`/releases/download/${f.tag}/`));
         assert.equal(options.headers.Authorization, "Bearer fixture-token");
         assert.equal(options.redirect, "manual");
         return new Response(null, {
@@ -57,16 +57,32 @@ test("不依赖汇总列表，直接验证全部 28 个附件，包括 latest.js
   assert.equal(verified.length, 28);
   assert.ok(verified.includes("cli-linux-arm64"));
   for (const ext of ["AppImage", "deb", "rpm"]) {
-    const name = `Oh-My-Rime_4.0.0_Linux_arm64.${ext}`;
+    const name = `Oh-My-Rime_4.0.5_Linux_arm64.${ext}`;
     assert.ok(verified.includes(name));
     assert.ok(verified.includes(`${name}.sig`));
   }
-  assert.ok(verified.includes("Oh-My-Rime_4.0.0_Linux_x64.pkg.tar.zst"));
+  assert.ok(verified.includes("Oh-My-Rime_4.0.5_Linux_x64.pkg.tar.zst"));
   assert.ok(
-    verified.includes("Oh-My-Rime_4.0.0_Linux_x64.pkg.tar.zst.tauri.sig"),
+    verified.includes("Oh-My-Rime_4.0.5_Linux_x64.pkg.tar.zst.tauri.sig"),
   );
-  assert.ok(!verified.includes("Oh-My-Rime_4.0.0_Linux_x64.pkg.tar.zst.sig"));
+  assert.ok(!verified.includes("Oh-My-Rime_4.0.5_Linux_x64.pkg.tar.zst.sig"));
   assert.ok(verified.includes("latest.json"));
+});
+
+test("恢复 v4.0.4 时只下载并验证当时发布的 21 个附件", async (t) => {
+  const f = fixture(t, "4.0.4");
+  const verified = [];
+  await verifyReleaseAssets({
+    ...f,
+    onVerified: (name) => verified.push(name),
+    fetchImpl: async (url) =>
+      new Response(f.contents.get(new URL(url).pathname.split("/").at(-1))),
+  });
+  assert.equal(verified.length, 21);
+  assert.ok(
+    verified.includes("Oh-My-Rime_4.0.4_Linux_x64.pkg.tar.zst.tauri.sig"),
+  );
+  assert.ok(!verified.includes("cli-linux-arm64"));
 });
 
 test("相同大小但被修改的附件也必须失败", async (t) => {
