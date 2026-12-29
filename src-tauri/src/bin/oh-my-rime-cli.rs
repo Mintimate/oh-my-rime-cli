@@ -1,20 +1,85 @@
+#[path = "../model_check.rs"]
+mod model_check;
 #[path = "../rime_core.rs"]
 mod rime_core;
 
+use model_check::Status;
 use rime_core::{Action, UpdateProgress};
 use std::io::{self, Write};
 
+fn check_models(target: &str, json: bool) -> Result<(), String> {
+    let report = model_check::inspect(target)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    println!("\n模型配置检测 · {target}（只读）");
+    if report.models.is_empty() {
+        println!("用户目录中未找到 .gram 文件。");
+    }
+    for file in report.models {
+        let size = file
+            .size
+            .map(|n| format!(" · {:.1} MiB", n as f64 / 1048576.0))
+            .unwrap_or_default();
+        println!(
+            "{}{} · {}",
+            file.filename,
+            size,
+            file.issue.as_deref().unwrap_or("文件头正常")
+        );
+    }
+    for notice in report.notices {
+        println!("提示：{notice}");
+    }
+    for schema in report.schemas {
+        let label = match schema.status {
+            Status::Configured => "已配置",
+            Status::Unconfigured => "未配置",
+            Status::Pending => "待复查",
+            Status::Missing => "未找到文件",
+            Status::Invalid => "配置或文件异常",
+            Status::Unknown => "无法判断",
+        };
+        let model = schema.model.map(|m| format!(" → {m}")).unwrap_or_default();
+        let mx = if schema.mx_entry { " · /mx" } else { "" };
+        println!("[{label}] {} ({}){model}{mx}", schema.name, schema.id);
+        if !matches!(schema.status, Status::Configured | Status::Unconfigured) {
+            println!("  {}", schema.detail);
+        }
+    }
+    println!("提示：此处仅核对本地配置与模型文件。重新部署后，可切换至标有 /mx 的薄荷全拼或双拼方案，在中文状态下输入 /mx 验证模型是否生效（按 Esc 取消输入）。");
+    println!("薄荷五笔等形码方案默认未内置此功能；第三方方案请参考对应文档确认。");
+    Ok(())
+}
+
 fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--check-model") {
+        let json = args.len() == 3 && args[2] == "--json";
+        if args.len() != 2 && !json {
+            eprintln!("用法：oh-my-rime-cli --check-model <Rime 用户目录> [--json]");
+            std::process::exit(2);
+        }
+        if let Err(error) = check_models(&args[1], json) {
+            eprintln!("检测失败：{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut preserve_files = rime_core::default_preserve_files();
-    println!("Oh My Rime CLI 2.1");
+    println!("Oh My Rime CLI {}", env!("CARGO_PKG_VERSION"));
     println!(
-        "输入 1 更新薄荷方案，2 更新万象模型，3 更新万象词库，4 自定义，5 忽略覆盖文件设置，q 退出"
+        "输入 1 更新薄荷方案，2 更新万象模型，3 更新万象词库，4 自定义，5 忽略覆盖文件设置，6 模型检测，q 退出"
     );
     loop {
         print!("\n请选择操作: ");
         let _ = io::stdout().flush();
         let mut choice = String::new();
-        if io::stdin().read_line(&mut choice).is_err() {
+        if matches!(io::stdin().read_line(&mut choice), Err(_) | Ok(0)) {
             return;
         }
         let choice = choice.trim();
@@ -23,6 +88,12 @@ fn main() {
         }
         if choice == "5" {
             configure_preserve_files(&mut preserve_files);
+            continue;
+        }
+        if choice == "6" {
+            if let Err(error) = check_models(&choose_target(), false) {
+                eprintln!("检测失败：{error}");
+            }
             continue;
         }
         let action = match choice {

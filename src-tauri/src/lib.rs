@@ -1,4 +1,5 @@
 mod app_update;
+mod model_check;
 pub mod rime_core;
 
 use rime_core::{Action, SystemInfo, UpdateProgress};
@@ -20,6 +21,20 @@ fn get_system_info() -> SystemInfo {
 #[tauri::command]
 fn get_default_preserve_files() -> Vec<String> {
     rime_core::default_preserve_files()
+}
+
+#[tauri::command]
+async fn check_model_config(
+    state: tauri::State<'_, app_update::AppUpdateState>,
+    target_dir: String,
+) -> Result<model_check::Report, String> {
+    let _task = state
+        .task_gate
+        .try_lock()
+        .map_err(|_| "已有任务正在执行，请稍后重新检测".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || model_check::inspect(&target_dir))
+        .await
+        .map_err(|e| format!("模型检测异常（{e}）"))?
 }
 
 #[tauri::command]
@@ -121,6 +136,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_system_info,
             get_default_preserve_files,
+            check_model_config,
             execute_update,
             select_directory,
             open_directory_in_manager,

@@ -1,0 +1,397 @@
+.check-readonly,
+.model-check {
+  --check-muted: #68778f;
+  --check-accent: #3066cd;
+  --check-tint: #eef4ff;
+  --check-line: #e7ecf4;
+  --check-soft: #f5f7fb;
+  --check-green: #16815f;
+  --check-green-bg: #e5f7ef;
+  --check-warn: #a15c12;
+  --check-warn-bg: #fff2d9;
+  --check-violet: #755bcf;
+}
+
+[data-theme="dark"] :is(.check-readonly, .model-check) {
+  --check-muted: #aab6cb;
+  --check-accent: #9cbcff;
+  --check-tint: #263650;
+  --check-line: #333d50;
+  --check-soft: #252d3c;
+  --check-green: #68d8ae;
+  --check-green-bg: #17382e;
+  --check-warn: #f7c572;
+  --check-warn-bg: #433421;
+  --check-violet: #bcafff;
+}
+
+.check-readonly,
+.check-toolbar,
+.check-location,
+.check-rescan,
+.check-note,
+.check-message,
+.check-heading,
+.model-check h3,
+.check-schema summary,
+.check-good,
+.check-problem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.check-readonly {
+  color: var(--check-muted);
+  font-size: 12px;
+  align-self: center;
+}
+.model-check {
+  container-type: inline-size;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.model-check svg {
+  flex-shrink: 0;
+}
+.check-toolbar {
+  padding: 12px 14px;
+  gap: 10px;
+}
+.check-location {
+  flex: 1;
+  min-width: 0;
+  color: var(--check-accent);
+  gap: 10px;
+}
+.check-picker {
+  position: relative;
+  flex-shrink: 0;
+}
+.check-picker select {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 22px 5px 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.check-picker select:hover {
+  background: var(--check-tint);
+}
+.check-picker option {
+  color: CanvasText;
+  background: Canvas;
+}
+.check-picker svg {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.check-path {
+  padding-left: 14px;
+  border-left: 1px solid var(--check-line);
+  color: var(--check-muted);
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.check-rescan {
+  flex-shrink: 0;
+  padding: 9px 14px;
+  color: white;
+  background: #386ee6;
+  border: 0;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.check-rescan:not(:disabled):hover {
+  background: #2559ca;
+}
+.check-rescan .spin {
+  color: inherit;
+}
+.check-note {
+  margin: 12px 2px 16px;
+  color: var(--check-muted);
+  font-size: 12px;
+}
+.check-message {
+  margin-bottom: 14px;
+}
+.check-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(286px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.check-grid .panel-card {
+  padding: 17px 18px;
+}
+.model-check h3 svg {
+  color: var(--check-accent);
+}
+.model-check h3 span {
+  color: var(--check-muted);
+  font-weight: 500;
+  font-size: 11px;
+  padding: 1px 7px;
+  background: var(--check-soft);
+  border-radius: 6px;
+}
+.check-heading {
+  justify-content: space-between;
+  margin-bottom: 8px;
+  min-height: 26px;
+}
+.check-filter {
+  border: 0;
+  background: transparent;
+  color: var(--check-accent);
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.check-filter:hover,
+.check-filter[aria-pressed="true"] {
+  background: var(--check-tint);
+}
+.check-empty {
+  padding: 20px 0 8px;
+  color: var(--check-muted);
+  font-size: 12px;
+}
+.check-schema + .check-schema {
+  border-top: 1px solid var(--check-line);
+}
+.check-schema summary {
+  gap: 12px;
+  padding: 10px 0;
+  list-style: none;
+  cursor: pointer;
+}
+.check-schema summary::-webkit-details-marker {
+  display: none;
+}
+.check-schema summary svg {
+  color: var(--check-muted);
+  transition: transform 0.15s;
+}
+.check-schema[open] summary svg {
+  transform: rotate(90deg);
+}
+.check-schema summary:hover strong {
+  color: var(--check-accent);
+}
+.check-schema-text {
+  flex: 1;
+  min-width: 0;
+}
+.check-schema-text strong {
+  font-weight: 600;
+}
+.check-schema-text small {
+  display: block;
+  font-size: 11px;
+  color: var(--check-muted);
+  font-family: ui-monospace, Menlo, monospace;
+}
+.check-status {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 20px;
+  color: var(--check-warn);
+  background: var(--check-warn-bg);
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.check-schema-text small span {
+  margin-left: 8px;
+  padding: 1px 5px;
+  color: var(--check-accent);
+  background: var(--check-tint);
+  border-radius: 4px;
+}
+.check-status::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.check-status.unconfigured {
+  color: var(--check-muted);
+  background: var(--check-soft);
+}
+.check-status.configured {
+  color: var(--check-green);
+  background: var(--check-green-bg);
+}
+.check-detail {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  background: var(--check-soft);
+  color: var(--check-muted);
+  font-size: 12px;
+}
+.check-detail code {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--check-accent);
+}
+.check-files h3 svg {
+  color: var(--check-violet);
+}
+.check-file {
+  margin-top: 14px;
+}
+.check-file + .check-file {
+  padding-top: 12px;
+  border-top: 1px solid var(--check-line);
+}
+.check-file p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 6px 0 10px;
+  color: var(--check-muted);
+  font-size: 12px;
+}
+.check-file p span + span {
+  padding-left: 10px;
+  border-left: 1px solid var(--check-line);
+}
+.check-good {
+  color: var(--check-green);
+  font-size: 12px;
+  gap: 5px;
+}
+.check-problem {
+  color: var(--check-warn);
+  font-size: 12px;
+}
+.check-guide p {
+  color: var(--check-muted);
+  font-size: 12px;
+  line-height: 1.75;
+  margin-top: 12px;
+}
+.check-guide strong {
+  font-weight: 600;
+}
+.check-guide code {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--check-tint);
+  color: var(--check-accent);
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: all;
+}
+.check-guide kbd {
+  border: 1px solid var(--check-line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font: inherit;
+  background: var(--check-soft);
+}
+.check-guide-scope {
+  border-top: 1px solid var(--check-line);
+  padding-top: 10px;
+}
+@container (max-width: 700px) {
+  .check-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .check-grid .side-column {
+    grid-row: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 520px) {
+  .check-toolbar {
+    flex-wrap: wrap;
+  }
+  .check-location {
+    flex-basis: 100%;
+  }
+  .check-grid .side-column {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The desktop window starts at 860px. Keep the browser report usable in a side pane. */
+@media (max-width: 859px) {
+  body:has(.model-check) {
+    min-width: 0;
+  }
+  .app-shell:has(.model-check) {
+    flex-direction: column;
+  }
+  .app-shell:has(.model-check) .sidebar {
+    width: 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    padding: 10px 14px;
+    gap: 10px;
+    border: 0;
+  }
+  .app-shell:has(.model-check) .brand {
+    padding: 0;
+  }
+  .app-shell:has(.model-check) .brand-mark {
+    width: 32px;
+    height: 32px;
+  }
+  .app-shell:has(.model-check) :is(.brand div, .project-links, .version) {
+    display: none;
+  }
+  .app-shell:has(.model-check) .nav-list {
+    display: flex;
+    flex: 1;
+    gap: 3px;
+  }
+  .app-shell:has(.model-check) .nav-item {
+    white-space: nowrap;
+    font-size: 12px;
+    gap: 4px;
+    padding: 9px 7px;
+    justify-content: center;
+  }
+  .app-shell:has(.model-check) .sidebar-bottom {
+    margin: 0;
+    padding: 0;
+  }
+  .app-shell:has(.model-check) .theme-switch button {
+    font-size: 0;
+    gap: 0;
+    min-width: 28px;
+  }
+  .app-shell:has(.model-check) .main-panel {
+    width: 100%;
+    padding: 16px 14px;
+  }
+}
+@media (max-width: 580px) {
+  .app-shell:has(.model-check) .nav-item {
+    flex-direction: column;
+    font-size: 11px;
+    padding: 6px 4px;
+  }
+  .app-shell:has(.model-check) .sidebar-bottom {
+    display: none;
+  }
+}
