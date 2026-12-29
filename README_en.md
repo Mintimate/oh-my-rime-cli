@@ -22,6 +22,7 @@ Native-resolution macOS screenshots of the desktop application (2240 × 1520, lo
 
 - Update the Mintimate scheme, Wanxiang model and dictionary, or a custom `.zip` or `.gram` URL.
 - Detect platform-specific Rime directories or select a directory manually.
+- Inspect model references in deployed schemas, local `.gram` file headers and the Oh My Rime `/mx` self-check entry without modifying files.
 - Download to a temporary directory, back up before changing files, and attempt rollback on failure. Scheme updates preserve `*.custom.yaml` files.
 - View progress and copy logs from the current session.
 - Choose Light, System, or Dark appearance with saved preferences.
@@ -76,6 +77,12 @@ Windows installers are currently unsigned. Download them from this project's Rel
 4. After success, use your input method's reload/redeploy action to apply the changes.
 
 Directory detection supports Weasel on Windows (registry, then `%APPDATA%\Rime`), Squirrel and Fcitx5 on macOS, and iBus, Fcitx5 and Fcitx5 Flatpak on Linux.
+
+### Check language models
+
+Open **模型检测** and select your Rime user directory, or choose CLI option `6`. For scripts, run `oh-my-rime-cli --check-model <directory> --json`. The check reads the deployed schema list and each schema's `grammar/language` setting. It looks for model files only in the user directory. Redeploy after editing a patch and run the check again.
+
+**已配置** means the deployed reference matches a local file with the expected header. After redeploying, switch to an Oh My Rime full Pinyin or double Pinyin schema marked `/mx` and type `/mx` in Chinese mode. **语言模型已生效** confirms the model contributed to sentence scoring during the check. Press Esc to dismiss it. Oh My Rime’s Wubi schemas omit this command by default. For third-party schemas, consult the schema’s documentation.
 
 ## Update the OMR application
 
