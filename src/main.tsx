@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BookOpen,
+  ClipboardCheck,
   CheckCircle2,
   ChevronRight,
   CircleHelp,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 import "./styles.css";
 import { AppUpdate } from "./AppUpdate";
+import { ModelCheck } from "./ModelCheck";
 import { ProjectLinks } from "./ProjectLinks";
 
 type TargetOption = { label: string; path: string };
@@ -121,9 +123,16 @@ function loadSavedPreserveFiles(): string[] | null {
   }
 }
 
+const pageTitles = {
+  update: "让输入法保持最新",
+  models: "模型检测",
+  logs: "运行日志",
+  help: "安全地管理你的 Rime",
+};
+
 function App() {
-  const [activeTab, setActiveTab] = useState<"update" | "logs" | "help">(
-    "update",
+  const [activeTab, setActiveTab] = useState<keyof typeof pageTitles>(
+    window.location.hash === "#models" ? "models" : "update",
   );
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem("oh-my-rime-theme");
@@ -170,6 +179,7 @@ function App() {
   }, [theme]);
 
   useEffect(() => {
+    if (!isTauri()) return;
     void invoke<string>("get_app_version")
       .then(setAppVersion)
       .catch((error) => addLog(`读取应用版本失败：${String(error)}`));
@@ -359,6 +369,13 @@ function App() {
             方案更新
           </button>
           <button
+            className={activeTab === "models" ? "nav-item active" : "nav-item"}
+            onClick={() => setActiveTab("models")}
+          >
+            <ClipboardCheck size={18} />
+            模型检测
+          </button>
+          <button
             className={activeTab === "logs" ? "nav-item active" : "nav-item"}
             onClick={() => setActiveTab("logs")}
           >
@@ -400,19 +417,28 @@ function App() {
           </span>
         </div>
       </aside>
-      <main className="main-panel">
+      <main className="main-panel" key={activeTab}>
         <header className="topbar">
           <div>
             <p className="eyebrow">RIME WORKSPACE</p>
-            <h1>
-              {activeTab === "update"
-                ? "让输入法保持最新"
-                : activeTab === "logs"
-                  ? "运行日志"
-                  : "安全地管理你的 Rime"}
-            </h1>
+            <h1>{pageTitles[activeTab]}</h1>
           </div>
+          {activeTab === "models" && (
+            <span className="check-readonly">
+              <ShieldCheck size={14} />
+              {isTauri() ? "只读检测" : "Web 预览 · 只读报告"}
+            </span>
+          )}
         </header>
+        {activeTab === "models" && (
+          <ModelCheck
+            options={system?.options ?? []}
+            targetDir={targetDir}
+            onSelect={setTargetDir}
+            onBrowse={chooseDirectory}
+            busy={running || appInstalling}
+          />
+        )}
         {activeTab === "update" && (
           <>
             <section className="hero">
@@ -881,6 +907,9 @@ function App() {
               <h3>部署生效</h3>
               <p>
                 更新完成后，请使用对应输入法的重新部署功能，让新的方案、词库或模型加载生效。
+                随后可在「模型检测」中核对配置；标有 <code>/mx</code>{" "}
+                的薄荷全拼或双拼方案，还可在中文状态下输入 <code>/mx</code>{" "}
+                验证模型是否生效（第三方方案请参考对应文档）。
               </p>
             </div>
             <div className="panel-card">
