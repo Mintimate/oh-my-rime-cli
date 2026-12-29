@@ -50,6 +50,9 @@ jobs:
           test "$(dpkg-deb -f bundle/deb/*.deb Architecture)" = arm64
           test "$(rpm -qp --qf '%{ARCH}' bundle/rpm/*.rpm)" = aarch64
           LC_ALL=C readelf -h bundle/appimage/*.AppImage | grep -E 'Machine: +AArch64'
+      - name: Verify ARM64 AppImage uses the host Wayland client library
+        if: runner.arch == 'ARM64'
+        run: bash .github/scripts/check-appimage.sh src-tauri/target/release/bundle/appimage/*.AppImage
       - name: Upload Linux ARM64 test build
         if: github.event_name == 'workflow_dispatch' && runner.arch == 'ARM64'
         uses: actions/upload-artifact@v4
