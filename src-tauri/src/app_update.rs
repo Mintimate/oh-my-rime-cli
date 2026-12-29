@@ -148,13 +148,18 @@ pub async fn check_app_update(
     include_prerelease: bool,
 ) -> Result<AppUpdateCheckResult, String> {
     let _guard = state.operation_gate.lock().await;
+    state.clear_pending()?;
 
     if tauri::is_dev() {
-        state.clear_pending()?;
         return Ok(result(AppUpdateStatus::Unsupported, None));
     }
 
-    state.clear_pending()?;
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    let target = match linux::Package::current_target() {
+        Ok(target) => target,
+        Err(reason) => return Ok(result(AppUpdateStatus::Unsupported, Some(reason))),
+    };
+
     let releases = reqwest::Client::builder()
         .user_agent(concat!("oh-my-rime/", env!("CARGO_PKG_VERSION")))
         .timeout(UPDATE_CHECK_TIMEOUT)
@@ -184,7 +189,7 @@ pub async fn check_app_update(
     .map_err(|error| format!("无效的更新地址：{error}"))?;
     let builder = app.updater_builder();
     #[cfg(any(target_os = "linux", all(test, unix)))]
-    let builder = match linux::Package::current_target() {
+    let builder = match target {
         Some(target) => builder.target(target),
         None => builder,
     };

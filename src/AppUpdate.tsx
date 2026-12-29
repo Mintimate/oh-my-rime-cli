@@ -268,8 +268,12 @@ export function AppUpdate({
                 <Terminal size={18} />
               </span>
               <div className="status-copy">
-                <strong>开发模式不支持应用内更新</strong>
-                <p>请使用正式安装包检查并安装应用更新。</p>
+                <strong>
+                  {result.reason
+                    ? "当前安装包不支持应用内更新"
+                    : "开发模式不支持应用内更新"}
+                </strong>
+                <p>{result.reason ?? "请使用正式安装包检查并安装应用更新。"}</p>
               </div>
             </div>
           )}

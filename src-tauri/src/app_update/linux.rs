@@ -15,25 +15,38 @@ pub(super) enum Package {
 }
 
 impl Package {
-    pub(super) fn current_target() -> Option<&'static str> {
+    pub(super) fn current_target() -> Result<Option<&'static str>, String> {
         if !cfg!(target_os = "linux") {
-            return None;
+            return Ok(None);
         }
-        Self::detect(
+        Self::select_target(
             tauri::utils::platform::bundle_type(),
             cfg!(feature = "pacman"),
             Path::new("/usr/bin/dnf").is_file(),
-        )?
-        .target(ARCH)
+            ARCH,
+        )
     }
 
-    fn detect(bundle: Option<BundleType>, pacman_build: bool, has_dnf: bool) -> Option<Self> {
-        match bundle {
-            Some(BundleType::Rpm) if has_dnf => Some(Self::Rpm),
-            None if pacman_build => Some(Self::Pacman),
-            // Keep Tauri's native installer on other distributions and bundles.
-            _ => None,
-        }
+    // Only Ok(None) may use Tauri's default bundle selection. An unsupported
+    // native package must never fall through to the generic AppImage.
+    fn select_target(
+        bundle: Option<BundleType>,
+        pacman_build: bool,
+        has_dnf: bool,
+        arch: &str,
+    ) -> Result<Option<&'static str>, String> {
+        let package = match bundle {
+            Some(BundleType::Rpm) if has_dnf => Self::Rpm,
+            None if pacman_build => Self::Pacman,
+            _ => return Ok(None),
+        };
+        package.target(arch).map(Some).ok_or_else(|| {
+            let format = match package {
+                Self::Rpm => "RPM",
+                Self::Pacman => "Pacman",
+            };
+            format!("当前架构（{arch}）没有可用的 {format} 更新包，请通过原安装渠道更新。")
+        })
     }
 
     // Explicit targets prevent Tauri from falling back to the generic AppImage.
@@ -144,16 +157,34 @@ mod tests {
 
     #[test]
     fn routes_only_supported_bundles_to_native_managers() {
-        assert_eq!(
-            Package::detect(Some(BundleType::Rpm), false, true),
-            Some(Package::Rpm)
-        );
-        assert_eq!(Package::detect(Some(BundleType::Rpm), false, false), None);
-        assert_eq!(Package::detect(None, true, false), Some(Package::Pacman));
-        assert_eq!(Package::detect(None, false, true), None);
-        for bundle in [BundleType::Deb, BundleType::AppImage] {
-            assert_eq!(Package::detect(Some(bundle), true, true), None);
+        for arch in ["x86_64", "aarch64"] {
+            assert_eq!(
+                Package::select_target(Some(BundleType::Rpm), false, true, arch),
+                Ok(Package::Rpm.target(arch))
+            );
+            assert_eq!(
+                Package::select_target(Some(BundleType::Rpm), false, false, arch),
+                Ok(None)
+            );
+            assert_eq!(Package::select_target(None, false, true, arch), Ok(None));
+            for bundle in [BundleType::Deb, BundleType::AppImage] {
+                assert_eq!(
+                    Package::select_target(Some(bundle), true, true, arch),
+                    Ok(None)
+                );
+            }
         }
+        assert_eq!(
+            Package::select_target(None, true, false, "x86_64"),
+            Ok(Some("linux-x86_64-pacman"))
+        );
+    }
+
+    #[test]
+    fn unsupported_native_packages_never_use_the_generic_appimage() {
+        let reason = Package::select_target(None, true, false, "aarch64").unwrap_err();
+        assert!(reason.contains("Pacman") && reason.contains("aarch64"));
+        assert!(Package::select_target(Some(BundleType::Rpm), false, true, "arm").is_err());
     }
 
     #[test]
