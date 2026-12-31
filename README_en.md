@@ -28,6 +28,7 @@ Native-resolution macOS screenshots of the desktop application (2240 × 1520, lo
 - Choose Light, System, or Dark appearance with saved preferences.
 - Check for application updates, read release notes, download, verify signatures, install and restart. Prerelease updates are optional.
 - Share the Rust update core between the GUI and CLI, without uploading user configurations or collecting telemetry.
+- Opt in to local input statistics for selected schemas over the last 24 hours.
 
 ## Download and install
 
@@ -84,6 +85,23 @@ Directory detection supports Weasel on Windows (registry, then `%APPDATA%\Rime`)
 Open **模型检测** and select your Rime user directory, or choose CLI option `6`. For scripts, run `oh-my-rime-cli --check-model <directory> --json`. The check reads the deployed schema list and each schema's `grammar/language` setting. It looks for model files only in the user directory. Redeploy after editing a patch and run the check again.
 
 **已配置** means the deployed reference matches a local file with the expected header. After redeploying, switch to an Oh My Rime full Pinyin or double Pinyin schema marked `/mx` and type `/mx` in Chinese mode. **语言模型已生效** confirms the model contributed to sentence scoring during the check. Press Esc to dismiss it. Oh My Rime’s Wubi schemas omit this command by default. For third-party schemas, consult the schema’s documentation.
+
+### Optional input statistics
+
+Open **输入统计** or choose CLI option `7`. Select the deployed schemas to count, install the extension and redeploy Rime. This requires `librime-lua`. OMR can stay closed while you type. The extension is off by default.
+
+```bash
+oh-my-rime-cli --stats ~/Library/Rime
+oh-my-rime-cli --stats ~/Library/Rime --enable --schema rime_mint
+# After redeploying Rime
+oh-my-rime-cli --stats ~/Library/Rime --hours 24 --json
+```
+
+Replace the example path with your Rime user directory. Repeat `--schema` to select multiple schemas. A report covers 1–24 hours. Append `--pause`, `--resume`, or `--clear` to `--stats <directory>` to pause, resume, or erase counters for all selected schemas. Append `--uninstall` to delete counters, remove the script and undo OMR's patch entries. Redeploy after uninstalling.
+
+Only explicit installation adds `lua/omr_input_statistics.lua` and changes selected `*.custom.yaml` files. The extension stores numeric minute totals in a sibling directory such as `~/Library/Rime.omr-stats`. It saves no text, Pinyin or keystrokes and sends no data to OMR servers. Exclude that directory from any external sync tool. Old slots expire from reports and are overwritten as typing continues. Clear the counters for immediate removal.
+
+Character counts use Unicode code points. The first-choice rate covers eligible single-segment Chinese selections. Pass-through typing, pastes and direct commits such as picking a character from a phrase can bypass the counter.
 
 ## Update the OMR application
 
