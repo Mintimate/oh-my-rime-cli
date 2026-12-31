@@ -1,5 +1,5 @@
-use crate::rime_core::expand_home;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use crate::rime_core::{expand_home, read_yaml, DefaultConfig};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -43,16 +43,6 @@ pub enum Status {
     Unknown,
 }
 
-#[derive(Deserialize)]
-struct DefaultConfig {
-    schema_list: Vec<SchemaEntry>,
-}
-
-#[derive(Deserialize)]
-struct SchemaEntry {
-    schema: String,
-}
-
 #[derive(Deserialize, Default)]
 struct SchemaInfo {
     name: Option<String>,
@@ -88,30 +78,6 @@ struct Patch {
     #[serde(rename = "grammar/language")]
     language: Option<String>,
     grammar: Option<Grammar>,
-}
-
-// Only read configuration, never load Lua or map a user dictionary or model.
-fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
-    const LIMIT: u64 = 8 * 1024 * 1024;
-    let meta = path.metadata().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            "未找到文件，请先重新部署 Rime".to_string()
-        } else {
-            format!("无法访问文件（{e}）")
-        }
-    })?;
-    if !meta.is_file() || meta.len() > LIMIT {
-        return Err("需要不超过 8 MiB 的普通 YAML 文件".into());
-    }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("读取失败（{e}）"))?;
-    if bytes.len() as u64 > LIMIT {
-        return Err("YAML 文件过大".into());
-    }
-    // Avoid including arbitrary snippets of the user's configuration in reports.
-    serde_saphyr::from_slice(&bytes).map_err(|_| "无法解析 YAML，请检查格式和字段类型".into())
 }
 
 fn valid_name(value: &str) -> bool {

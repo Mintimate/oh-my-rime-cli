@@ -1,6 +1,6 @@
 use chrono::Local;
 use reqwest::blocking::Client;
-use serde::Serialize;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     fs,
     fs::File,
@@ -103,6 +103,40 @@ pub struct TargetOption {
 pub struct SystemInfo {
     pub os: String,
     pub options: Vec<TargetOption>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DefaultConfig {
+    pub(crate) schema_list: Vec<SchemaEntry>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SchemaEntry {
+    pub(crate) schema: String,
+}
+
+// Only read configuration, never load Lua or map a user dictionary or model.
+pub(crate) fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let meta = path.metadata().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "未找到文件，请先重新部署 Rime".to_string()
+        } else {
+            format!("无法访问文件（{e}）")
+        }
+    })?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err("需要不超过 8 MiB 的普通 YAML 文件".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("读取失败（{e}）"))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("YAML 文件过大".into());
+    }
+    // Avoid including arbitrary snippets of the user's configuration in reports.
+    serde_saphyr::from_slice(&bytes).map_err(|_| "无法解析 YAML，请检查格式和字段类型".into())
 }
 
 pub fn system_info() -> SystemInfo {
