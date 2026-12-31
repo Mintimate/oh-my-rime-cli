@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ChartColumn,
   BookOpen,
   ClipboardCheck,
   CheckCircle2,
@@ -30,6 +31,7 @@ import {
 import "./styles.css";
 import { AppUpdate } from "./AppUpdate";
 import { ModelCheck } from "./ModelCheck";
+import { InputStatistics } from "./InputStatistics";
 import { ProjectLinks } from "./ProjectLinks";
 
 type TargetOption = { label: string; path: string };
@@ -126,13 +128,18 @@ function loadSavedPreserveFiles(): string[] | null {
 const pageTitles = {
   update: "让输入法保持最新",
   models: "模型检测",
+  stats: "输入统计",
   logs: "运行日志",
   help: "安全地管理你的 Rime",
 };
 
 function App() {
   const [activeTab, setActiveTab] = useState<keyof typeof pageTitles>(
-    window.location.hash === "#models" ? "models" : "update",
+    window.location.hash === "#stats"
+      ? "stats"
+      : window.location.hash === "#models"
+        ? "models"
+        : "update",
   );
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem("oh-my-rime-theme");
@@ -376,6 +383,13 @@ function App() {
             模型检测
           </button>
           <button
+            className={activeTab === "stats" ? "nav-item active" : "nav-item"}
+            onClick={() => setActiveTab("stats")}
+          >
+            <ChartColumn size={18} />
+            输入统计
+          </button>
+          <button
             className={activeTab === "logs" ? "nav-item active" : "nav-item"}
             onClick={() => setActiveTab("logs")}
           >
@@ -429,7 +443,23 @@ function App() {
               {isTauri() ? "只读检测" : "Web 预览 · 只读报告"}
             </span>
           )}
+          {activeTab === "stats" && (
+            <span className="check-readonly">
+              <ShieldCheck size={14} />
+              {isTauri() ? "仅本机统计 · 不保存原文" : "Web 预览 · 只读报告"}
+            </span>
+          )}
         </header>
+        {activeTab === "stats" && (
+          <InputStatistics
+            key={targetDir}
+            options={system?.options ?? []}
+            targetDir={targetDir}
+            onSelect={setTargetDir}
+            onBrowse={chooseDirectory}
+            busy={running || appInstalling}
+          />
+        )}
         {activeTab === "models" && (
           <ModelCheck
             options={system?.options ?? []}
