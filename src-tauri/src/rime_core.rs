@@ -15,6 +15,7 @@ pub const OH_MY_RIME_REPO: &str =
     "https://cnb.cool/Mintimate/rime/oh-my-rime/-/releases/download/latest/oh-my-rime.zip";
 pub const WANXIANG_GRAM: &str = "https://cnb.cool/Mintimate/rime/oh-my-rime/-/releases/download/latest/wanxiang-lts-zh-hans.gram";
 pub const DEFAULT_PRESERVE_FILES: &[&str] = &["dicts/custom_simple.dict.yaml"];
+pub(crate) const STATS_SCRIPT_PATH: &str = "lua/omr_input_statistics.lua";
 const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const BACKUP_KEEP_COUNT: usize = 3;
@@ -366,9 +367,11 @@ where
                 if matches!(kind, UpdateKind::Dict) && !name.starts_with("dicts") {
                     continue;
                 }
-                if name
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().ends_with(".custom.yaml"))
+                // This opt-in script can only be installed through the statistics manager.
+                if name == Path::new(STATS_SCRIPT_PATH)
+                    || name
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().ends_with(".custom.yaml"))
                 {
                     continue;
                 }
@@ -612,6 +615,19 @@ mod tests {
             writer.finish().unwrap();
         }
         archive
+    }
+
+    #[test]
+    fn main_update_cannot_install_or_replace_the_statistics_extension() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(STATS_SCRIPT_PATH);
+        let archive = build_test_zip(&[(STATS_SCRIPT_PATH, b"from zip")]);
+        apply_update(&archive, root.path(), UpdateKind::Main, &[], &mut |_| {}).unwrap();
+        assert!(!path.exists());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"installed").unwrap();
+        apply_update(&archive, root.path(), UpdateKind::Main, &[], &mut |_| {}).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"installed");
     }
 
     #[test]

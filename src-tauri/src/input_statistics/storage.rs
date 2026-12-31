@@ -1,0 +1,392 @@
+//! Files managed by the optional statistics extension. No filesystem changes on inspection.
+use super::{patch, valid_id, Status};
+use crate::rime_core::{expand_home, STATS_SCRIPT_PATH as SCRIPT_PATH};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, UNIX_EPOCH},
+};
+use tempfile::NamedTempFile;
+
+const SCRIPT: &[u8] = include_bytes!("../../resources/input_statistics.lua");
+const HEADER: &[u8] = b"OMR1\n000000000000000\n";
+pub(super) const ROW_SIZE: usize = 128;
+const CAPACITY: usize = ROW_SIZE * 1440 + HEADER.len();
+const TEXT_LIMIT: usize = 1024 * 1024;
+
+pub(super) struct Store {
+    pub root: PathBuf,
+    data: PathBuf,
+}
+
+#[derive(Debug)]
+pub(super) struct Control {
+    pub status: Status,
+    pub ids: Vec<String>,
+}
+
+impl Control {
+    fn bytes(&self) -> Vec<u8> {
+        let status = if self.status == Status::Active {
+            "active"
+        } else {
+            "paused"
+        };
+        format!("OMR1:{status}\n{}\n", self.ids.join("\n")).into_bytes()
+    }
+}
+
+fn check_dir(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(format!("{} 不是普通目录，已停止操作", path.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("无法访问 {}（{e}）", path.display())),
+    }
+}
+
+fn read(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && meta.len() <= limit as u64 => (),
+        Ok(_) => return Err(format!("{} 不是普通文件或体积过大", path.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("无法访问 {}（{e}）", path.display())),
+    }
+    let mut data = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(limit as u64 + 1).read_to_end(&mut data))
+        .map_err(|e| format!("无法读取 {}（{e}）", path.display()))?;
+    if data.len() > limit {
+        return Err("文件过大".into());
+    }
+    Ok(Some(data))
+}
+
+fn replace(path: &Path, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<(), String> {
+    if read(path, TEXT_LIMIT)?.as_deref() != before {
+        return Err(format!("{} 已被其他程序修改，请刷新后重试", path.display()));
+    }
+    let write = || -> io::Result<()> {
+        if let Some(bytes) = after {
+            let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
+            temp.write_all(bytes)?;
+            if before.is_some() {
+                let old = fs::metadata(path)?;
+                // Rime caches patch timestamps in whole seconds. A quick install/deploy/
+                // uninstall must invalidate that cache even on the same clock tick.
+                if path.extension().is_some_and(|ext| ext == "yaml") {
+                    let seconds = |meta: &fs::Metadata| {
+                        meta.modified()
+                            .ok()?
+                            .duration_since(UNIX_EPOCH)
+                            .ok()
+                            .map(|t| t.as_secs())
+                    };
+                    if let Some(modified) =
+                        seconds(&temp.as_file().metadata()?).filter(|t| Some(*t) == seconds(&old))
+                    {
+                        temp.as_file()
+                            .set_modified(UNIX_EPOCH + Duration::from_secs(modified + 1))?;
+                    }
+                }
+                temp.as_file().set_permissions(old.permissions())?;
+            }
+            temp.as_file().sync_all()?;
+            if before.is_none() {
+                temp.persist_noclobber(path)?;
+            } else {
+                temp.persist(path)?;
+            }
+        } else if before.is_some() {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    };
+    write().map_err(|e| format!("写入 {} 失败（{e}）", path.display()))
+}
+
+struct Change {
+    path: PathBuf,
+    before: Option<Vec<u8>>,
+    after: Option<Vec<u8>>,
+}
+
+fn apply(changes: &[Change]) -> Result<(), String> {
+    for (i, change) in changes.iter().enumerate() {
+        if let Err(mut error) = replace(
+            &change.path,
+            change.before.as_deref(),
+            change.after.as_deref(),
+        ) {
+            for done in changes[..i].iter().rev() {
+                if let Err(failure) =
+                    replace(&done.path, done.after.as_deref(), done.before.as_deref())
+                {
+                    error.push_str(&format!("。回滚失败：{failure}"));
+                }
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn rollback_preserves_concurrent_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first");
+    let second = dir.path().join("second");
+    fs::write(&first, b"before").unwrap();
+    fs::write(&second, b"edited").unwrap();
+    let changes = [&first, &second].map(|path| Change {
+        path: path.clone(),
+        before: Some(b"before".to_vec()),
+        after: Some(b"new".to_vec()),
+    });
+    assert!(apply(&changes).is_err());
+    assert_eq!(fs::read(first).unwrap(), b"before");
+    assert_eq!(fs::read(second).unwrap(), b"edited");
+}
+
+impl Store {
+    pub fn open(target: &str) -> Result<Self, String> {
+        if target.trim().is_empty() {
+            return Err("请选择 Rime 用户目录".into());
+        }
+        let root = std::path::absolute(expand_home(target.trim())).map_err(|e| e.to_string())?;
+        if !root.is_dir() {
+            return Err("Rime 用户目录不存在，请选择正确的目录".into());
+        }
+        let mut name = root
+            .file_name()
+            .ok_or("请选择具体的 Rime 用户目录")?
+            .to_owned();
+        name.push(".omr-stats");
+        let data = root.with_file_name(name);
+        check_dir(&data)?;
+        Ok(Self { root, data })
+    }
+
+    pub fn control(&self) -> Result<Control, String> {
+        let Some(bytes) = read(&self.data.join("control"), 16 * 1024)? else {
+            return Ok(Control {
+                status: Status::Off,
+                ids: vec![],
+            });
+        };
+        let invalid = "统计控制文件异常，请检查 .omr-stats 目录";
+        let mut lines = std::str::from_utf8(&bytes).map_err(|_| invalid)?.lines();
+        let status = match lines.next() {
+            Some("OMR1:active") => Status::Active,
+            Some("OMR1:paused") => Status::Paused,
+            _ => return Err(invalid.into()),
+        };
+        let mut ids = Vec::new();
+        for id in lines {
+            if !valid_id(id)
+                || ids.iter().any(|s: &String| s.eq_ignore_ascii_case(id))
+                || ids.len() >= 128
+            {
+                return Err(invalid.into());
+            }
+            ids.push(id.to_owned());
+        }
+        let state = Control { status, ids };
+        if state.ids.is_empty() || state.bytes() != bytes {
+            return Err(invalid.into());
+        }
+        Ok(state)
+    }
+
+    pub fn script_matches(&self) -> bool {
+        check_dir(&self.root.join("lua")) == Ok(true)
+            && read(&self.root.join(SCRIPT_PATH), TEXT_LIMIT)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(SCRIPT)
+    }
+
+    fn path(&self, id: &str) -> PathBuf {
+        self.data.join(format!("stats-{id}.bin"))
+    }
+
+    fn counter(&self, id: &str) -> Result<Vec<u8>, String> {
+        let bytes = read(&self.path(id), CAPACITY)?.ok_or_else(|| format!("{id} 缺少统计文件"))?;
+        if bytes.len() < HEADER.len()
+            || !bytes.starts_with(b"OMR1\n")
+            || bytes[HEADER.len() - 1] != b'\n'
+            || !bytes[5..HEADER.len() - 1].iter().all(u8::is_ascii_digit)
+        {
+            return Err(format!("{id} 的统计文件格式无效"));
+        }
+        Ok(bytes)
+    }
+
+    pub fn read_rows(&self, id: &str, read: impl FnOnce(&[u8]) -> bool) -> Result<bool, String> {
+        let bytes = self.counter(id)?;
+        Ok(read(&bytes[HEADER.len()..]))
+    }
+
+    fn patch(&self, id: &str, install: bool) -> Result<Change, String> {
+        let path = self.root.join(format!("{id}.custom.yaml"));
+        let before = read(&path, TEXT_LIMIT)?;
+        let text = before
+            .as_deref()
+            .map(std::str::from_utf8)
+            .transpose()
+            .map_err(|_| format!("{id}.custom.yaml 需要 UTF-8 编码"))?;
+        let edited = if install {
+            patch::install(text).map(Some)
+        } else {
+            match text {
+                Some(s)
+                    if s.contains("omr_input_statistics")
+                        || s.contains("# OMR input statistics") =>
+                {
+                    patch::uninstall(s)
+                }
+                _ => Ok(text.map(str::to_owned)),
+            }
+        }
+        .map_err(|e| format!("{id}.custom.yaml：{e}"))?;
+        if edited.as_ref().is_some_and(|s| s.len() > TEXT_LIMIT) {
+            return Err(format!("{id}.custom.yaml 过大"));
+        }
+        Ok(Change {
+            path,
+            before,
+            after: edited.map(String::into_bytes),
+        })
+    }
+
+    pub fn install(&self, ids: Vec<String>) -> Result<(), String> {
+        let lua = self.root.join("lua");
+        let has_lua = check_dir(&lua)?;
+        let script = self.root.join(SCRIPT_PATH);
+        if read(&script, TEXT_LIMIT)?.is_some() {
+            return Err("已存在 lua/omr_input_statistics.lua，无法覆盖".into());
+        }
+        if check_dir(&self.data)? {
+            return Err(format!("统计目录 {} 已存在，无法覆盖", self.data.display()));
+        }
+        let mut changes = vec![Change {
+            path: script,
+            before: None,
+            after: Some(SCRIPT.to_vec()),
+        }];
+        for id in &ids {
+            changes.push(self.patch(id, true)?);
+            changes.push(Change {
+                path: self.path(id),
+                before: None,
+                after: Some(HEADER.to_vec()),
+            });
+        }
+        let control = Control {
+            status: Status::Active,
+            ids,
+        };
+        // Publish consent last, only once every patch and empty counter is ready.
+        changes.push(Change {
+            path: self.data.join("control"),
+            before: None,
+            after: Some(control.bytes()),
+        });
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(&self.data)
+            .map_err(|e| format!("无法创建统计目录（{e}）"))?;
+        let result = (|| {
+            if !has_lua {
+                fs::create_dir(&lua).map_err(|e| format!("无法创建 Lua 目录（{e}）"))?;
+            }
+            apply(&changes)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir(&self.data);
+            if !has_lua {
+                let _ = fs::remove_dir(lua);
+            }
+        }
+        result
+    }
+
+    pub fn switch(&self, state: &mut Control, status: Status) -> Result<(), String> {
+        let before = state.bytes();
+        state.status = status;
+        replace(
+            &self.data.join("control"),
+            Some(&before),
+            Some(&state.bytes()),
+        )
+    }
+
+    pub fn reset(&self, mut state: Control, uninstall: bool) -> Result<(), String> {
+        // Close the gate first. Failed operations leave the extension paused.
+        let resume = state.status == Status::Active;
+        if resume {
+            self.switch(&mut state, Status::Paused)?;
+        }
+        let mut changes = vec![];
+        if uninstall {
+            check_dir(&self.root.join("lua"))?;
+            let path = self.root.join(SCRIPT_PATH);
+            if let Some(script) = read(&path, TEXT_LIMIT)? {
+                if script != SCRIPT {
+                    return Err(
+                        "统计脚本已改动，已暂停。请检查 lua/omr_input_statistics.lua".into(),
+                    );
+                }
+                changes.push(Change {
+                    path,
+                    before: Some(script),
+                    after: None,
+                });
+            }
+        }
+        for id in &state.ids {
+            if uninstall {
+                let change = self.patch(id, false)?;
+                if change.before != change.after {
+                    changes.push(change);
+                }
+            }
+            let path = self.path(id);
+            let before = if path.try_exists().map_err(|e| e.to_string())? {
+                Some(self.counter(id)?)
+            } else {
+                None
+            };
+            if before.is_some() || !uninstall {
+                changes.push(Change {
+                    path,
+                    before,
+                    after: (!uninstall).then(|| HEADER.to_vec()),
+                });
+            }
+        }
+        if uninstall {
+            changes.push(Change {
+                path: self.data.join("control"),
+                before: Some(state.bytes()),
+                after: None,
+            });
+        }
+        apply(&changes)?;
+        if uninstall {
+            // Never remove unrelated files.
+            let _ = fs::remove_dir(&self.data);
+        } else if resume {
+            self.switch(&mut state, Status::Active)?;
+        }
+        Ok(())
+    }
+}

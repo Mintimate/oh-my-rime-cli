@@ -1,4 +1,5 @@
 mod app_update;
+mod input_statistics;
 mod model_check;
 pub mod rime_core;
 
@@ -35,6 +36,24 @@ async fn check_model_config(
     tauri::async_runtime::spawn_blocking(move || model_check::inspect(&target_dir))
         .await
         .map_err(|e| format!("模型检测异常（{e}）"))?
+}
+
+#[tauri::command]
+async fn input_statistics(
+    state: tauri::State<'_, app_update::AppUpdateState>,
+    target_dir: String,
+    action: input_statistics::Action,
+    schemas: Vec<String>,
+) -> Result<input_statistics::Report, String> {
+    let _task = state
+        .task_gate
+        .try_lock()
+        .map_err(|_| "已有任务正在执行，请稍后重试".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        input_statistics::run(&target_dir, action, schemas, 24)
+    })
+    .await
+    .map_err(|e| format!("输入统计异常（{e}）"))?
 }
 
 #[tauri::command]
@@ -137,6 +156,7 @@ pub fn run() {
             get_system_info,
             get_default_preserve_files,
             check_model_config,
+            input_statistics,
             execute_update,
             select_directory,
             open_directory_in_manager,
