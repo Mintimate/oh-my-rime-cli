@@ -44,16 +44,53 @@ async fn input_statistics(
     target_dir: String,
     action: input_statistics::Action,
     schemas: Vec<String>,
+    hours: Option<usize>,
 ) -> Result<input_statistics::Report, String> {
     let _task = state
         .task_gate
         .try_lock()
         .map_err(|_| "已有任务正在执行，请稍后重试".to_string())?;
+    let hours = hours.unwrap_or(24);
     tauri::async_runtime::spawn_blocking(move || {
-        input_statistics::run(&target_dir, action, schemas, 24)
+        input_statistics::run(&target_dir, action, schemas, hours)
     })
     .await
     .map_err(|e| format!("输入统计异常（{e}）"))?
+}
+
+fn save_statistics_report(
+    path: &std::path::Path,
+    report: &input_statistics::Report,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(&serde_json::to_vec_pretty(report)?)?;
+    file.write_all(b"\n")?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn export_input_statistics(
+    report: input_statistics::Report,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("导出统计报告")
+            .set_file_name("input-statistics.json")
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        save_statistics_report(&path, &report).map_err(|e| format!("写入文件失败（{e}）"))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| format!("导出任务异常（{e}）"))?
 }
 
 #[tauri::command]
@@ -157,6 +194,7 @@ pub fn run() {
             get_default_preserve_files,
             check_model_config,
             input_statistics,
+            export_input_statistics,
             execute_update,
             select_directory,
             open_directory_in_manager,
@@ -166,4 +204,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Oh My Rime");
+}
+
+#[test]
+fn exported_statistics_match_the_cli_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = input_statistics::run(
+        dir.path().to_str().unwrap(),
+        input_statistics::Action::Report,
+        vec![],
+        6,
+    )
+    .unwrap();
+    let path = dir.path().join("input-statistics.json");
+    std::fs::write(&path, "previous report").unwrap();
+    let snapshot = serde_json::to_value(&report).unwrap();
+    save_statistics_report(&path, &serde_json::from_value(snapshot).unwrap()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        format!("{}\n", serde_json::to_string_pretty(&report).unwrap())
+    );
 }

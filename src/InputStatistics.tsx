@@ -2,9 +2,12 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
+  BookOpen,
   ChartColumn,
+  ChevronRight,
   CirclePause,
   Clock3,
+  Download,
   Keyboard,
   LoaderCircle,
   Play,
@@ -35,6 +38,8 @@ type Schema = Series & {
 type Report = Series & {
   startTime: number;
   generatedAt: number;
+  cacheDir?: string;
+  cacheBytes?: number;
   status: "off" | "active" | "paused";
   schemas: Schema[];
   notices: string[];
@@ -42,7 +47,15 @@ type Report = Series & {
 type Action = "enable" | "pause" | "resume" | "clear" | "uninstall";
 type Run = (action: Action, schemas?: string[]) => void;
 
+const HOUR_OPTIONS = [6, 12, 24] as const;
 const number = (n: number) => n.toLocaleString("zh-CN");
+const compactAxis = (n: number) =>
+  n >= 10000 ? (n / 10000).toFixed(n % 10000 === 0 ? 0 : 1) + "万" : number(n);
+const formatBytes = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
 const time = (seconds: number, day = false) =>
   new Date(seconds * 1000).toLocaleString("zh-CN", {
     ...(day ? { month: "2-digit", day: "2-digit" } : {}),
@@ -68,9 +81,9 @@ function Setup({
   disabled: boolean;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const ids = selected.filter((id) =>
-    schemas.some((s) => s.id === id && !s.deployed),
-  );
+  const selectable = schemas.filter((s) => !s.deployed);
+  const ids = selected.filter((id) => selectable.some((s) => s.id === id));
+  const allSelected = selectable.length > 0 && ids.length === selectable.length;
   return (
     <section className="panel-card stats-setup">
       <div className="stats-intro">
@@ -88,6 +101,18 @@ function Setup({
       <fieldset disabled={disabled}>
         <legend>
           选择要统计的方案 <span>已选 {ids.length} 项</span>
+          {selectable.length > 1 && (
+            <button
+              type="button"
+              className="stats-select-all"
+              disabled={disabled}
+              onClick={() =>
+                setSelected(allSelected ? [] : selectable.map((s) => s.id))
+              }
+            >
+              {allSelected ? "取消全选" : "全选"}
+            </button>
+          )}
         </legend>
         <div className="stats-options">
           {schemas.map((s) => (
@@ -167,6 +192,7 @@ function Hourly({
     Math.max(0, Math.floor(Math.log10(maximum || 1)) - 1),
   );
   const top = Math.max(2, Math.ceil(maximum / (2 * step)) * 2 * step);
+  const labelStride = hours.length <= 6 ? 1 : 2;
   return (
     <>
       <div className="stats-values">
@@ -201,7 +227,7 @@ function Hourly({
           <div className="stats-plot">
             {[0, 1, 2].map((n) => (
               <span key={n} aria-hidden="true" style={{ bottom: n * 50 + "%" }}>
-                <b>{number((n * top) / 2)}</b>
+                <b>{compactAxis((n * top) / 2)}</b>
               </span>
             ))}
             {hours.map((row, i) => (
@@ -220,14 +246,16 @@ function Hourly({
                 onClick={() => setPicked(i)}
                 onFocus={() => setPicked(i)}
               >
-                {split(row).map((value, j) => (
-                  <i
-                    key={j}
-                    className={"stats-color-" + j}
-                    style={{ height: (value / top) * 100 + "%" }}
-                  />
-                ))}
-                {i % 2 === 0 && <small>{time(at(i))}</small>}
+                {split(row).map((value, j) =>
+                  value > 0 ? (
+                    <i
+                      key={j}
+                      className={"stats-color-" + j}
+                      style={{ height: (value / top) * 100 + "%" }}
+                    />
+                  ) : null,
+                )}
+                {i % labelStride === 0 && <small>{time(at(i))}</small>}
               </button>
             ))}
           </div>
@@ -254,7 +282,19 @@ function Hourly({
   );
 }
 
-function Dashboard({ report }: { report: Report }) {
+function Dashboard({
+  report,
+  hours,
+  onHoursChange,
+  desktop,
+  disabled,
+}: {
+  report: Report;
+  hours: number;
+  onHoursChange: (hours: number) => void;
+  desktop: boolean;
+  disabled: boolean;
+}) {
   const [filter, setFilter] = useState("");
   const enabled = report.schemas.filter((s) => s.enabled);
   const selected = enabled.find((s) => s.id === filter);
@@ -272,21 +312,40 @@ function Dashboard({ report }: { report: Report }) {
             {time(report.startTime, true)} – {time(report.generatedAt, true)}
           </p>
         </div>
-        <select
-          value={selected?.id ?? ""}
-          aria-label="筛选统计方案"
-          onChange={(e) => setFilter(e.target.value)}
-        >
-          <option value="">全部方案</option>
-          {enabled.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+        <div className="stats-controls">
+          {desktop && (
+            <div className="stats-hours" role="group" aria-label="统计时段">
+              {HOUR_OPTIONS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={hours === option}
+                  onClick={() => onHoursChange(option)}
+                >
+                  {option}h
+                </button>
+              ))}
+            </div>
+          )}
+          {enabled.length > 1 && (
+            <select
+              value={selected?.id ?? ""}
+              aria-label="筛选统计方案"
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">全部方案</option>
+              {enabled.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
       </div>
       <Hourly
-        key={(selected?.id ?? "all") + report.generatedAt}
+        key={`${selected?.id ?? ""}:${report.hours.length}:${report.generatedAt}`}
         series={series}
         start={report.startTime}
         end={report.generatedAt}
@@ -327,15 +386,18 @@ function Dashboard({ report }: { report: Report }) {
 function Manage({
   report,
   run,
+  onExport,
   disabled,
 }: {
   report: Report;
   run: Run;
+  onExport: () => void;
   disabled: boolean;
 }) {
   const [confirm, setConfirm] = useState<"clear" | "uninstall" | null>(null);
   const paused = report.status === "paused";
-  const pending = report.schemas.some((s) => s.enabled && !s.deployed);
+  const enabledSchemas = report.schemas.filter((s) => s.enabled);
+  const pending = enabledSchemas.some((s) => !s.deployed);
   return (
     <section className="panel-card stats-management">
       <div className="stats-row">
@@ -346,11 +408,14 @@ function Manage({
             />
             {paused ? "已暂停" : pending ? "等待重新部署" : "已开启"}
           </h3>
-          <p>
-            {report.schemas
-              .filter((s) => s.enabled)
-              .map((s) => s.name)
-              .join("、")}
+          <p className="stats-schema-tags">
+            {enabledSchemas.map((s, i) => (
+              <span key={s.id}>
+                {i > 0 && "、"}
+                {s.name}
+                {!s.deployed && <em className="stats-pending-tag">待部署</em>}
+              </span>
+            ))}
           </p>
         </div>
         <div className="stats-buttons">
@@ -365,10 +430,19 @@ function Manage({
           <button
             className="ghost-button"
             disabled={disabled}
+            onClick={onExport}
+            title="导出当前时段的全部方案，报告包含本机缓存路径"
+          >
+            <Download size={14} />
+            导出 JSON
+          </button>
+          <button
+            className="ghost-button"
+            disabled={disabled}
             onClick={() => setConfirm("clear")}
           >
             <Trash2 size={14} />
-            清空
+            清理缓存
           </button>
           <button
             className="ghost-button"
@@ -384,8 +458,8 @@ function Manage({
         <div className="stats-row stats-confirm" role="alert">
           <span>
             {confirm === "clear"
-              ? "永久清空此目录全部方案的统计数据？"
-              : "卸载扩展并清空全部统计？将移除 OMR 脚本及补丁，之后请重新部署。"}
+              ? "永久清理此目录全部方案的本地统计缓存（重置计数文件），保留当前开关状态且无需重新部署？"
+              : "卸载扩展并清空全部统计缓存？将移除 OMR 脚本及补丁，之后请重新部署。"}
           </span>
           <div className="stats-buttons">
             <button
@@ -403,12 +477,115 @@ function Manage({
                 run(confirm);
               }}
             >
-              {confirm === "clear" ? "确认清空" : "确认卸载"}
+              {confirm === "clear" ? "确认清理" : "确认卸载"}
             </button>
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+function PrincipleCard({
+  report,
+  desktop,
+  disabled,
+  onClear,
+}: {
+  report: Report;
+  desktop: boolean;
+  disabled: boolean;
+  onClear: () => void;
+}) {
+  const [confirmClear, setConfirmClear] = useState(false);
+  return (
+    <details className="panel-card stats-principle">
+      <summary>
+        <ChevronRight size={15} className="stats-chevron" />
+        <BookOpen size={15} />
+        <strong>统计原理与本机缓存</strong>
+        {typeof report.cacheBytes === "number" && (
+          <span className="stats-cache-badge">
+            缓存 {formatBytes(report.cacheBytes)}
+          </span>
+        )}
+      </summary>
+      <div className="stats-principle-body">
+        <ul>
+          <li>
+            方案中的 Lua 脚本 <code>lua/omr_input_statistics.lua</code> 通过
+            Rime 的 <code>commit_notifier</code> 接收上屏通知。
+            <strong>只有文字上屏时才计数</strong>，不干预候选和按键。关闭 OMR
+            后仍可统计。
+          </li>
+          <li>
+            脚本按 Unicode
+            码点统计字符类别、上屏长度和单段中文首选次数。每个方案的
+            <code>stats-&lt;方案&gt;.bin</code> 按分钟循环保存 1,440 格计数（24
+            小时）。
+            <strong>
+              不记录原文、拼音、按键或单次上屏的精确时间，也不上传数据。
+            </strong>
+          </li>
+          <li>
+            {report.cacheDir ? (
+              <>
+                缓存保存在 Rime 目录旁的 <code>{report.cacheDir}</code>
+                （不进入 OMR 配置备份）。
+              </>
+            ) : (
+              <>
+                缓存保存在 Rime 用户目录旁以 <code>.omr-stats</code>{" "}
+                结尾的文件夹（不进入 OMR 配置备份）。
+              </>
+            )}
+            「清理缓存」会重置此目录全部方案的计数，保留开启或暂停状态，无需重新部署
+            Rime。 导出的 JSON
+            包含本机缓存路径、方案名称和分时计数，请谨慎分享。
+          </li>
+        </ul>
+        {desktop && (
+          <div className="stats-principle-actions">
+            {!confirmClear ? (
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={disabled}
+                onClick={() => setConfirmClear(true)}
+              >
+                <Trash2 size={14} />
+                清理统计缓存
+              </button>
+            ) : (
+              <div className="stats-row stats-confirm" role="alert">
+                <span>确认立即重置此目录全部方案的统计缓存文件？</span>
+                <div className="stats-buttons">
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={disabled}
+                    onClick={() => setConfirmClear(false)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="check-rescan"
+                    disabled={disabled}
+                    onClick={() => {
+                      setConfirmClear(false);
+                      onClear();
+                    }}
+                  >
+                    确认清理
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -433,12 +610,14 @@ async function request(
   path: string,
   action: Action | "report",
   schemas: string[] = [],
+  hours = 24,
 ): Promise<Report> {
   if (isTauri())
     return invoke<Report>("input_statistics", {
       targetDir: path,
       action,
       schemas,
+      hours,
     });
   if (action !== "report") throw new Error("请在桌面应用中管理统计。");
   const response = await fetch("./input-statistics.json", {
@@ -456,6 +635,9 @@ async function request(
     !validCounts(data?.total) ||
     !Number.isFinite(data.startTime) ||
     !Number.isFinite(data.generatedAt) ||
+    (data.cacheDir !== undefined && typeof data.cacheDir !== "string") ||
+    (data.cacheBytes !== undefined &&
+      (!Number.isSafeInteger(data.cacheBytes) || data.cacheBytes < 0)) ||
     !Array.isArray(data.hours) ||
     !data.hours.length ||
     data.hours.length > 24 ||
@@ -493,6 +675,7 @@ export function InputStatistics({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [hours, setHours] = useState<number>(24);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (busy || !path.trim()) return;
@@ -500,7 +683,7 @@ export function InputStatistics({
     setLoading(true);
     setError("");
     setMessage("");
-    void request(path, "report")
+    void request(path, "report", [], hours)
       .then((r) => {
         if (!cancelled) setReport(r);
       })
@@ -516,14 +699,14 @@ export function InputStatistics({
     return () => {
       cancelled = true;
     };
-  }, [path, revision, busy]);
+  }, [path, hours, revision, busy]);
 
   async function run(action: Action, schemas?: string[]) {
     setLoading(true);
     setError("");
     setMessage("");
     try {
-      const next = await request(path, action, schemas);
+      const next = await request(path, action, schemas, hours);
       setReport(next);
       if (
         (action === "enable" || action === "uninstall") &&
@@ -535,14 +718,31 @@ export function InputStatistics({
           enable: "统计扩展已安装，请重新部署 Rime 后刷新。",
           pause: "已暂停，保留现有统计。",
           resume: "已恢复统计。",
-          clear: "已清空所有方案的统计。",
+          clear: "已清理此目录全部方案的统计缓存。",
           uninstall: "已卸载并清空统计，请重新部署 Rime。",
         }[action],
       );
     } catch (e) {
       setError(String(e));
       // A failed uninstall may have already paused the extension.
-      setReport(await request(path, "report").catch(() => null));
+      setReport(await request(path, "report", [], hours).catch(() => null));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function exportReport() {
+    if (!report) return;
+    setLoading(true);
+    setError("");
+    setMessage("");
+    try {
+      const saved = await invoke<string | null>("export_input_statistics", {
+        report,
+      });
+      if (saved) setMessage(`报告已导出至 ${saved}`);
+    } catch (e) {
+      setError(String(e));
     } finally {
       setLoading(false);
     }
@@ -561,7 +761,7 @@ export function InputStatistics({
         onRefresh={() => setRevision((v) => v + 1)}
       />
       {error && (
-        <p role="alert" className="stats-notice">
+        <p role="alert" className="stats-notice error">
           <AlertCircle size={15} />
           {error}
         </p>
@@ -594,8 +794,27 @@ export function InputStatistics({
           )
         ) : (
           <>
-            {desktop && <Manage report={report} run={run} disabled={loading} />}
-            <Dashboard report={report} />
+            {desktop && (
+              <Manage
+                report={report}
+                run={run}
+                onExport={() => void exportReport()}
+                disabled={loading}
+              />
+            )}
+            <Dashboard
+              report={report}
+              hours={hours}
+              onHoursChange={setHours}
+              desktop={desktop}
+              disabled={loading}
+            />
+            <PrincipleCard
+              report={report}
+              desktop={desktop}
+              disabled={loading}
+              onClear={() => void run("clear")}
+            />
           </>
         ))
       )}
