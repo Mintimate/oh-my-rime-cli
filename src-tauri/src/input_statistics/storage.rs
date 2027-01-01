@@ -274,6 +274,39 @@ impl Store {
         })
     }
 
+    pub fn data_dir(&self) -> &Path {
+        &self.data
+    }
+
+    pub fn cache_bytes(&self, ids: &[String]) -> u64 {
+        let mut total = fs::symlink_metadata(self.data.join("control"))
+            .ok()
+            .filter(|m| m.is_file())
+            .map_or(0, |m| m.len());
+        for id in ids {
+            if let Ok(meta) = fs::symlink_metadata(self.path(id)) {
+                if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+        total
+    }
+
+    fn has_managed_files(&self) -> Result<bool, String> {
+        let entries = fs::read_dir(&self.data)
+            .map_err(|e| format!("无法读取统计目录 {}（{e}）", self.data.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("读取统计目录失败（{e}）"))?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == "control" || (name.starts_with("stats-") && name.ends_with(".bin")) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn install(&self, ids: Vec<String>) -> Result<(), String> {
         let lua = self.root.join("lua");
         let has_lua = check_dir(&lua)?;
@@ -281,8 +314,12 @@ impl Store {
         if read(&script, TEXT_LIMIT)?.is_some() {
             return Err("已存在 lua/omr_input_statistics.lua，无法覆盖".into());
         }
-        if check_dir(&self.data)? {
-            return Err(format!("统计目录 {} 已存在，无法覆盖", self.data.display()));
+        let has_data = check_dir(&self.data)?;
+        if has_data && self.has_managed_files()? {
+            return Err(format!(
+                "统计目录 {} 已存在统计文件，无法覆盖",
+                self.data.display()
+            ));
         }
         let mut changes = vec![Change {
             path: script,
@@ -307,15 +344,17 @@ impl Store {
             before: None,
             after: Some(control.bytes()),
         });
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+        if !has_data {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder
+                .create(&self.data)
+                .map_err(|e| format!("无法创建统计目录（{e}）"))?;
         }
-        builder
-            .create(&self.data)
-            .map_err(|e| format!("无法创建统计目录（{e}）"))?;
         let result = (|| {
             if !has_lua {
                 fs::create_dir(&lua).map_err(|e| format!("无法创建 Lua 目录（{e}）"))?;
@@ -323,7 +362,9 @@ impl Store {
             apply(&changes)
         })();
         if result.is_err() {
-            let _ = fs::remove_dir(&self.data);
+            if !has_data {
+                let _ = fs::remove_dir(&self.data);
+            }
             if !has_lua {
                 let _ = fs::remove_dir(lua);
             }

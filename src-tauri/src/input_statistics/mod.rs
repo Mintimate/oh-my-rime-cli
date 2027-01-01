@@ -69,6 +69,8 @@ pub struct Report {
     pub status: Status,
     pub start_time: i64,
     pub generated_at: i64,
+    pub cache_dir: String,
+    pub cache_bytes: u64,
     pub schemas: Vec<Schema>,
     pub total: Counts,
     pub hours: Vec<Counts>,
@@ -200,12 +202,15 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
     let start = now / 60 + 1 - hours as i64 * 60;
     let mut notices = vec![];
     let schemas = schemas(store, &mut notices);
+    let cache_bytes = store.cache_bytes(&control.ids);
     let mut report = Report {
         status: control.status,
         schemas,
         notices,
         start_time: start * 60,
         generated_at: now,
+        cache_dir: store.data_dir().display().to_string(),
+        cache_bytes,
         total: Counts::default(),
         hours: vec![Counts::default(); hours],
     };

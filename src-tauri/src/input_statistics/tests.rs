@@ -101,6 +101,46 @@ fn opt_in_and_uninstall_do_not_touch_other_configuration() {
     assert!(
         !f.data.join("control").exists() && !f.root.join("lua/omr_input_statistics.lua").exists()
     );
+    // Unrelated files (e.g. macOS .DS_Store) left in .omr-stats must not block re-enabling.
+    let reenabled = f.op(Action::Enable, &["a"]).unwrap();
+    assert_eq!(reenabled.status, Status::Active);
+    assert!(f.data.join("other").exists());
+    assert_eq!(f.op(Action::Uninstall, &[]).unwrap().status, Status::Off);
+}
+
+#[test]
+fn cache_size_only_includes_control_and_enabled_counters() {
+    let f = Fixture::new();
+    let off = f.op(Action::Report, &[]).unwrap();
+    assert_eq!(PathBuf::from(off.cache_dir), f.data);
+    assert_eq!(off.cache_bytes, 0);
+    assert!(!f.data.exists());
+
+    let active = f.op(Action::Enable, &["a", "b"]).unwrap();
+    fs::write(f.data.join("other"), "keep").unwrap();
+    f.row("a", 1440, "1 1 0 0 1 0 0 0 1 1");
+    let report = f.report(6, 1440);
+    let size = ["control", "stats-a.bin", "stats-b.bin"]
+        .iter()
+        .map(|name| fs::metadata(f.data.join(name)).unwrap().len())
+        .sum::<u64>();
+    assert_eq!(report.cache_bytes, size);
+    assert!(size > active.cache_bytes);
+    let cleared = f.op(Action::Clear, &[]).unwrap();
+    assert_eq!(cleared.status, Status::Active);
+    assert_eq!(cleared.cache_bytes, active.cache_bytes);
+    assert_eq!(fs::read(f.data.join("other")).unwrap(), b"keep");
+}
+
+#[test]
+fn orphaned_counters_block_reinstallation_without_partial_edits() {
+    let f = Fixture::new();
+    fs::create_dir(&f.data).unwrap();
+    let orphan = f.data.join("stats-b.bin");
+    fs::write(&orphan, "old data").unwrap();
+    assert!(f.op(Action::Enable, &["a"]).is_err());
+    assert_eq!(fs::read(orphan).unwrap(), b"old data");
+    assert!(!f.root.join("lua").exists() && !f.data.join("control").exists());
 }
 
 #[test]
