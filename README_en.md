@@ -90,6 +90,8 @@ Open **模型检测** and select your Rime user directory, or choose CLI option 
 
 Open **输入统计** or choose CLI option `7`. Select the deployed schemas to count, install the extension and redeploy Rime. This requires `librime-lua`. OMR can stay closed while you type. The extension is off by default.
 
+On the desktop, click **刷新报告** to refresh the last 6, 12 or 24 hours and filter the charts by schema. Expand **统计原理与本机缓存** to see the cache location and size or clear the counters. **导出 JSON** saves the full report for the selected period, regardless of the chart filter. Both desktop and CLI reports include the local cache path, schema names and hourly counts. Review these details before sharing a JSON file.
+
 ```bash
 oh-my-rime-cli --stats ~/Library/Rime
 oh-my-rime-cli --stats ~/Library/Rime --enable --schema rime_mint
@@ -101,7 +103,7 @@ Replace the example path with your Rime user directory. Repeat `--schema` to sel
 
 Only explicit installation adds `lua/omr_input_statistics.lua` and changes selected `*.custom.yaml` files. The extension stores numeric minute totals in a sibling directory such as `~/Library/Rime.omr-stats`. It saves no text, Pinyin or keystrokes and sends no data to OMR servers. Exclude that directory from any external sync tool. Old slots expire from reports and are overwritten as typing continues. Clear the counters for immediate removal.
 
-Character counts use Unicode code points. The first-choice rate covers eligible single-segment Chinese selections. Pass-through typing, pastes and direct commits such as picking a character from a phrase can bypass the counter.
+Character counts use Unicode code points. The first-choice rate covers eligible single-segment Chinese selections. Pass-through typing, pastes and direct commits such as picking a character from a phrase can bypass the counter. On Windows, if your Rime user directory path contains non-ASCII characters and system UTF-8 support is not enabled, Lua's `io.open` may silently skip writing statistics cache files.
 
 ## Update the OMR application
 
