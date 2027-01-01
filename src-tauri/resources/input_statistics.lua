@@ -46,8 +46,12 @@ local function update(file, minute, delta)
   if file:read(#header) ~= header then return end
   local last = tonumber(file:read(16))
   if not last then return end
+  if last > 0 and minute < last and last - minute <= 5 then
+    -- Ignore minor NTP backward adjustments instead of wiping 24h counters.
+    return
+  end
   if last > 0 and (minute < last or minute > last + 1) then
-    -- Expire skipped slots as well, including across midnight or a clock reset.
+    -- Expire skipped slots as well, including across midnight or a major clock reset.
     local gap = minute < last and minutes or math.min(minute - last - 1, minutes)
     local first = math.min(gap, minutes - (last + 1) % minutes)
     assert(file:seek("set", position(last + 1)))

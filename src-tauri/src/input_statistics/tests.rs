@@ -154,6 +154,20 @@ fn preflight_rejects_multiple_file_conflicts_without_partial_edits() {
 }
 
 #[test]
+fn user_edits_to_the_script_block_resume_and_uninstall() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    let script = f.root.join("lua/omr_input_statistics.lua");
+    let mut edited = fs::read(&script).unwrap();
+    edited.extend_from_slice(b"-- local edit\n");
+    fs::write(&script, &edited).unwrap();
+    assert!(f.op(Action::Uninstall, &[]).is_err());
+    assert!(f.op(Action::Resume, &[]).is_err());
+    assert_eq!(f.op(Action::Report, &[]).unwrap().status, Status::Paused);
+    assert_eq!(fs::read(script).unwrap(), edited);
+}
+
+#[test]
 fn uninstall_pauses_on_modified_patch() {
     let f = Fixture::new();
     f.op(Action::Enable, &["a", "b"]).unwrap();
@@ -212,6 +226,14 @@ fn lua_counters_match_rust_reader_when_lua_available() {
     minute=2880
     callback(ctx)
     callback(ctx)
+    -- Minor backward clock adjustment (1 minute) must not wipe existing counters.
+    minute=2879
+    callback(ctx)
+    minute=2875
+    callback(ctx)
+    -- Counting resumes when the clock catches up.
+    minute=2880
+    callback(ctx)
     m.fini(env)
     assert(callback==nil)
  "#;
@@ -228,12 +250,12 @@ fn lua_counters_match_rust_reader_when_lua_available() {
     assert_eq!(
         counts,
         Counts {
-            chars: 15,
-            han: 6,
-            letters: 3,
-            digits: 3,
-            lengths: [0, 0, 0, 3],
-            commits: 3,
+            chars: 20,
+            han: 8,
+            letters: 4,
+            digits: 4,
+            lengths: [0, 0, 0, 4],
+            commits: 4,
             ..Counts::default()
         }
     );

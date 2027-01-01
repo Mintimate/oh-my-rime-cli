@@ -1,6 +1,7 @@
 //! Files managed by the optional statistics extension. No filesystem changes on inspection.
 use super::{patch, valid_id, Status};
 use crate::rime_core::{expand_home, STATS_SCRIPT_PATH as SCRIPT_PATH};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
@@ -14,6 +15,17 @@ const HEADER: &[u8] = b"OMR1\n000000000000000\n";
 pub(super) const ROW_SIZE: usize = 128;
 const CAPACITY: usize = ROW_SIZE * 1440 + HEADER.len();
 const TEXT_LIMIT: usize = 1024 * 1024;
+
+fn managed_script(script: &[u8]) -> bool {
+    // Also accept the exact script from 2e704e1 (LF or CRLF). Upgrading OMR
+    // must not prevent resuming or uninstalling an existing installation.
+    script == SCRIPT
+        || matches!(
+            format!("{:x}", Sha256::digest(script)).as_str(),
+            "bdae66cbca12eb238f91ca29e06fb039923100fa33219b730957b33d12e98956"
+                | "6a70cc200f945981951dcfb1488f6c3d1e7e85981600ab1438140c05fc4902e8"
+        )
+}
 
 pub(super) struct Store {
     pub root: PathBuf,
@@ -206,7 +218,7 @@ impl Store {
                 .ok()
                 .flatten()
                 .as_deref()
-                == Some(SCRIPT)
+                .is_some_and(managed_script)
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -340,7 +352,7 @@ impl Store {
             check_dir(&self.root.join("lua"))?;
             let path = self.root.join(SCRIPT_PATH);
             if let Some(script) = read(&path, TEXT_LIMIT)? {
-                if script != SCRIPT {
+                if !managed_script(&script) {
                     return Err(
                         "统计脚本已改动，已暂停。请检查 lua/omr_input_statistics.lua".into(),
                     );
