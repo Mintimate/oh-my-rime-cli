@@ -30,6 +30,7 @@ dist/
 .github-release.json
 
 # Local cache & temporary outputs
+input-statistics.json
 .cache/
 build/
 frontend/

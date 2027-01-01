@@ -3,18 +3,18 @@ import { useEffect, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Cpu,
-  FolderOpen,
-  FolderSearch,
   Info,
   Keyboard,
   Layers3,
   LoaderCircle,
-  RefreshCw,
 } from "lucide-react";
-import "./model-check.css";
+import {
+  DirectoryToolbar,
+  type Directory,
+  type DirectoryProps as Props,
+} from "./DirectoryToolbar";
 
 const statusLabels = {
   configured: "已配置",
@@ -38,15 +38,6 @@ type Report = {
   models: { filename: string; size: number | null; issue: string | null }[];
   schemas: SchemaCheck[];
   notices: string[];
-};
-
-type Directory = { label: string; path: string };
-type Props = {
-  options: Directory[];
-  targetDir: string;
-  onSelect: (path: string) => void;
-  onBrowse: () => Promise<void>;
-  busy: boolean;
 };
 
 function SelfCheckGuide() {
@@ -214,7 +205,6 @@ export function ModelCheck({
   const selected = preview.find((d) => d.path === previewDir) ?? preview[0];
   const path = desktop ? targetDir : (selected?.path ?? "");
   const results = desktop ? report : selected?.report;
-  const custom = !directories.some((d) => d.path === path);
 
   useEffect(() => {
     if (busy || (desktop && !targetDir.trim())) return;
@@ -247,59 +237,16 @@ export function ModelCheck({
 
   return (
     <div className="model-check">
-      <section className="panel-card check-toolbar" aria-label="检测目录">
-        <div className="check-location">
-          <FolderOpen size={18} />
-          <div className="check-picker">
-            <select
-              aria-label="Rime 用户目录"
-              value={path}
-              disabled={
-                busy ||
-                loading ||
-                !directories.length ||
-                (!desktop && directories.length === 1)
-              }
-              onChange={(e) =>
-                desktop
-                  ? onSelect(e.target.value)
-                  : setPreviewDir(e.target.value)
-              }
-            >
-              {custom && (
-                <option value={path}>{path ? "自定义目录" : "选择目录"}</option>
-              )}
-              {directories.map((d) => (
-                <option value={d.path} key={d.path}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} />
-          </div>
-          <span className="check-path" title={path}>
-            {path}
-          </span>
-        </div>
-        {desktop && (
-          <button
-            className="ghost-button choose-directory-button"
-            disabled={busy || loading}
-            onClick={() => void onBrowse()}
-          >
-            <FolderSearch size={15} />
-            选择目录
-          </button>
-        )}
-        <button
-          className="check-rescan"
-          disabled={busy || loading || (desktop && !targetDir.trim())}
-          onClick={() => setRevision(revision + 1)}
-        >
-          <RefreshCw size={15} className={loading ? "spin" : ""} />
-          {desktop ? "重新检测" : "刷新报告"}
-        </button>
-      </section>
+      <DirectoryToolbar
+        path={path}
+        directories={directories}
+        busy={busy}
+        loading={loading}
+        onBrowse={onBrowse}
+        onSelect={desktop ? onSelect : setPreviewDir}
+        onRefresh={() => setRevision(revision + 1)}
+        refreshLabel={desktop ? "重新检测" : "刷新报告"}
+      />
       <p className="check-note">
         <Info size={14} />
         此处仅核对已部署方案与用户目录中的模型文件；模型是否实际生效，需在输入法中验证。

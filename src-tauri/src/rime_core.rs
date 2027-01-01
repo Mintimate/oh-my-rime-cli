@@ -1,6 +1,6 @@
 use chrono::Local;
 use reqwest::blocking::Client;
-use serde::Serialize;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     fs,
     fs::File,
@@ -15,6 +15,7 @@ pub const OH_MY_RIME_REPO: &str =
     "https://cnb.cool/Mintimate/rime/oh-my-rime/-/releases/download/latest/oh-my-rime.zip";
 pub const WANXIANG_GRAM: &str = "https://cnb.cool/Mintimate/rime/oh-my-rime/-/releases/download/latest/wanxiang-lts-zh-hans.gram";
 pub const DEFAULT_PRESERVE_FILES: &[&str] = &["dicts/custom_simple.dict.yaml"];
+pub(crate) const STATS_SCRIPT_PATH: &str = "lua/omr_input_statistics.lua";
 const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const BACKUP_KEEP_COUNT: usize = 3;
@@ -103,6 +104,40 @@ pub struct TargetOption {
 pub struct SystemInfo {
     pub os: String,
     pub options: Vec<TargetOption>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DefaultConfig {
+    pub(crate) schema_list: Vec<SchemaEntry>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SchemaEntry {
+    pub(crate) schema: String,
+}
+
+// Only read configuration, never load Lua or map a user dictionary or model.
+pub(crate) fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let meta = path.metadata().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "未找到文件，请先重新部署 Rime".to_string()
+        } else {
+            format!("无法访问文件（{e}）")
+        }
+    })?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err("需要不超过 8 MiB 的普通 YAML 文件".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("读取失败（{e}）"))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("YAML 文件过大".into());
+    }
+    // Avoid including arbitrary snippets of the user's configuration in reports.
+    serde_saphyr::from_slice(&bytes).map_err(|_| "无法解析 YAML，请检查格式和字段类型".into())
 }
 
 pub fn system_info() -> SystemInfo {
@@ -332,9 +367,11 @@ where
                 if matches!(kind, UpdateKind::Dict) && !name.starts_with("dicts") {
                     continue;
                 }
-                if name
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().ends_with(".custom.yaml"))
+                // This opt-in script can only be installed through the statistics manager.
+                if name == Path::new(STATS_SCRIPT_PATH)
+                    || name
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().ends_with(".custom.yaml"))
                 {
                     continue;
                 }
@@ -578,6 +615,19 @@ mod tests {
             writer.finish().unwrap();
         }
         archive
+    }
+
+    #[test]
+    fn main_update_cannot_install_or_replace_the_statistics_extension() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(STATS_SCRIPT_PATH);
+        let archive = build_test_zip(&[(STATS_SCRIPT_PATH, b"from zip")]);
+        apply_update(&archive, root.path(), UpdateKind::Main, &[], &mut |_| {}).unwrap();
+        assert!(!path.exists());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"installed").unwrap();
+        apply_update(&archive, root.path(), UpdateKind::Main, &[], &mut |_| {}).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"installed");
     }
 
     #[test]

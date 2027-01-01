@@ -1,7 +1,11 @@
+#[path = "../input_statistics/mod.rs"]
+mod input_statistics;
 #[path = "../model_check.rs"]
 mod model_check;
 #[path = "../rime_core.rs"]
 mod rime_core;
+#[path = "oh-my-rime-cli/stats.rs"]
+mod stats;
 
 use model_check::Status;
 use rime_core::{Action, UpdateProgress};
@@ -58,6 +62,13 @@ fn check_models(target: &str, json: bool) -> Result<(), String> {
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--stats") {
+        if let Err(error) = stats::command(&args[1..]) {
+            eprintln!("输入统计失败：{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.first().is_some_and(|arg| arg == "--check-model") {
         let json = args.len() == 3 && args[2] == "--json";
         if args.len() != 2 && !json {
@@ -73,7 +84,7 @@ fn main() {
     let mut preserve_files = rime_core::default_preserve_files();
     println!("Oh My Rime CLI {}", env!("CARGO_PKG_VERSION"));
     println!(
-        "输入 1 更新薄荷方案，2 更新万象模型，3 更新万象词库，4 自定义，5 忽略覆盖文件设置，6 模型检测，q 退出"
+        "输入 1 更新薄荷方案，2 更新万象模型，3 更新万象词库，4 自定义，5 忽略覆盖文件设置，6 模型检测，7 输入统计，q 退出"
     );
     loop {
         print!("\n请选择操作: ");
@@ -93,6 +104,12 @@ fn main() {
         if choice == "6" {
             if let Err(error) = check_models(&choose_target(), false) {
                 eprintln!("检测失败：{error}");
+            }
+            continue;
+        }
+        if choice == "7" {
+            if let Err(error) = stats::menu(&choose_target()) {
+                eprintln!("输入统计失败：{error}");
             }
             continue;
         }
