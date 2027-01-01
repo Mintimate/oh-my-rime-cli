@@ -83,6 +83,12 @@ fn print_report(report: &Report) {
             );
         }
     }
+    let size = if report.cache_bytes < 1024 {
+        format!("{} B", report.cache_bytes)
+    } else {
+        format!("{:.1} KB", report.cache_bytes as f64 / 1024.0)
+    };
+    println!("缓存目录：{}（{size}）", report.cache_dir);
     println!("仅统计方案正常上屏。英文直通、以词定字等可能不计入。");
 }
 
@@ -125,7 +131,17 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
     {
         return Err(USAGE.into());
     }
-    let path = target.unwrap_or_else(|| rime_core::system_info().options[0].path.clone());
+    let path = match target {
+        Some(path) => path,
+        None => {
+            rime_core::system_info()
+                .options
+                .into_iter()
+                .next()
+                .ok_or("未检测到默认 Rime 用户目录，请显式传入路径")?
+                .path
+        }
+    };
     let report = stats::run(&path, action, ids, hours)?;
     if json {
         println!(
@@ -134,7 +150,7 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
         );
     } else {
         if action == Action::Clear {
-            println!("统计已清空。");
+            println!("统计缓存已清理。");
         }
         print_report(&report);
     }
@@ -164,7 +180,8 @@ pub(super) fn menu(path: &str) -> Result<(), String> {
                 return Ok(());
             }
             ids = selected.split_whitespace().map(str::to_owned).collect();
-            if prompt("确认安装 Lua 并合并所选方案补丁？[y/N] ")? != "y" {
+            if !prompt("确认安装 Lua 并合并所选方案补丁？[y/N] ")?.eq_ignore_ascii_case("y")
+            {
                 return Ok(());
             }
             Action::Enable
@@ -175,7 +192,7 @@ pub(super) fn menu(path: &str) -> Result<(), String> {
                 "恢复"
             };
             match prompt(&format!(
-                "1 {toggle}，2 刷新，3 清空，4 卸载并清空，回车返回: "
+                "1 {toggle}，2 刷新，3 清理缓存，4 卸载并清空，回车返回: "
             ))?
             .as_str()
             {
@@ -183,7 +200,8 @@ pub(super) fn menu(path: &str) -> Result<(), String> {
                 "1" => Action::Resume,
                 "2" => Action::Report,
                 operation @ ("3" | "4") => {
-                    if prompt("将永久删除此目录的全部统计。确认继续？[y/N] ")? != "y"
+                    if !prompt("将永久删除此目录的全部统计缓存。确认继续？[y/N] ")?
+                        .eq_ignore_ascii_case("y")
                     {
                         continue;
                     }
@@ -196,10 +214,22 @@ pub(super) fn menu(path: &str) -> Result<(), String> {
                 _ => return Ok(()),
             }
         };
-        report = stats::run(path, action, ids, 24)?;
-        if matches!(action, Action::Enable | Action::Uninstall) {
-            println!("配置已修改，请重新部署 Rime。");
-            return Ok(());
+        match stats::run(path, action, ids, 24) {
+            Ok(next) => {
+                report = next;
+                if action == Action::Clear {
+                    println!("统计缓存已清理。");
+                }
+                if matches!(action, Action::Enable | Action::Uninstall) {
+                    println!("配置已修改，请重新部署 Rime。");
+                    return Ok(());
+                }
+            }
+            Err(err) => {
+                println!("操作失败：{err}\n");
+                // Clearing or uninstalling may already have paused collection.
+                report = stats::run(path, Action::Report, vec![], 24)?;
+            }
         }
     }
 }
