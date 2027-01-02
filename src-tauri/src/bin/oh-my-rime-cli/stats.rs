@@ -8,10 +8,10 @@ use std::io::{self, Write};
 const USAGE: &str = "用法：
   oh-my-rime-cli --stats [Rime 用户目录] [--hours 1..24] [--json]
   oh-my-rime-cli --stats <Rime 用户目录> --enable --schema <方案 ID> [--schema <其他 ID>]
-  oh-my-rime-cli --stats <Rime 用户目录> --pause | --resume | --clear | --uninstall
+  oh-my-rime-cli --stats <Rime 用户目录> --pause | --resume | --upgrade | --clear | --uninstall
 
-默认只读，省略目录时读取平台首选路径。仅开启后在本机保存分钟计数，不记录原文或按键。
-安装和卸载后请重新部署 Rime。--clear 清空统计，--uninstall 同时删除统计数据。";
+默认只读，省略目录时读取平台首选路径。仅开启后在本机保存分钟与每日计数，不记录原文或按键。
+安装、升级和卸载后请重新部署 Rime。--clear 清空统计，--uninstall 同时删除统计数据。";
 
 fn print_report(report: &Report) {
     let state = match report.status {
@@ -20,6 +20,11 @@ fn print_report(report: &Report) {
         Status::Paused => "已暂停",
     };
     println!("\n输入统计 · {state}");
+    if report.script_outdated {
+        println!(
+            "提示：检测到旧版统计脚本，可运行 --upgrade 升级以解锁历史热力图、翻页率与词源统计。"
+        );
+    }
     for msg in &report.notices {
         println!("提示：{msg}");
     }
@@ -58,17 +63,72 @@ fn print_report(report: &Report) {
         t.chars,
         t.commits
     );
+    if report.activity.active_minutes > 0 {
+        let avg = t.chars / report.activity.active_minutes;
+        println!(
+            "活跃 {} 分钟 · 均速 {} 字/分 · 峰值 {} 字/分 · 最长连续 {} 分钟",
+            report.activity.active_minutes,
+            avg,
+            report.activity.peak_minute_chars,
+            report.activity.longest_streak_minutes
+        );
+    }
+    if t.cjk_punct + t.ascii_punct + t.emoji > 0 {
+        let other = t
+            .chars
+            .saturating_sub(t.han + t.letters + t.digits + t.cjk_punct + t.ascii_punct + t.emoji);
+        println!(
+            "汉字 {} · 英文 {} · 数字 {} · 中标 {} · 英标 {} · Emoji {} · 其他 {}",
+            t.han, t.letters, t.digits, t.cjk_punct, t.ascii_punct, t.emoji, other
+        );
+    } else {
+        println!(
+            "汉字 {} · 英文字母 {} · 数字 {} · 其他 {}",
+            t.han,
+            t.letters,
+            t.digits,
+            t.chars - t.han - t.letters - t.digits
+        );
+    }
+    if t.rank_2_3 + t.rank_4_5 + t.rank_page > 0 || t.src_phrase + t.src_user + t.src_sentence > 0 {
+        let page_rate = if t.choices > 0 {
+            t.rank_page as f64 * 100.0 / t.choices as f64
+        } else {
+            0.0
+        };
+        println!(
+            "候选位（1 / 2–3 / 4–5 / 翻页6+）  {} / {} / {} / {}（翻页率 {:.1}%）",
+            t.first, t.rank_2_3, t.rank_4_5, t.rank_page, page_rate
+        );
+        println!(
+            "词源构成（系统词库 / 用户词 / 整句）  {} / {} / {}",
+            t.src_phrase, t.src_user, t.src_sentence
+        );
+    }
+    let max_suffix = if t.max_len > 0 {
+        format!(" · 最长单次 {} 字", t.max_len)
+    } else {
+        String::new()
+    };
     println!(
-        "汉字 {} · 英文字母 {} · 数字 {} · 其他 {}",
-        t.han,
-        t.letters,
-        t.digits,
-        t.chars - t.han - t.letters - t.digits
-    );
-    println!(
-        "每次上屏长度（1 / 2 / 3–4 / 5+ 字符）  {} / {} / {} / {} 次",
+        "每次上屏长度（1 / 2 / 3–4 / 5+ 字符）  {} / {} / {} / {} 次{max_suffix}",
         t.lengths[0], t.lengths[1], t.lengths[2], t.lengths[3]
     );
+    if report.history.total_days_active > 0 {
+        let best = report
+            .history
+            .best_day_date
+            .as_deref()
+            .map(|d| format!("（{d}）"))
+            .unwrap_or_default();
+        println!(
+            "长期累计：连续活跃 {} 天 · 累计 {} 天 · 总计 {} 字 · 单日最高 {} 字{best}",
+            report.history.streak_days,
+            report.history.total_days_active,
+            report.history.all_time_chars,
+            report.history.best_day_chars
+        );
+    }
     if t.commits > 0 {
         println!("时段起点（本地）    字符    上屏次数");
         for (i, hour) in report.hours.iter().enumerate() {
@@ -117,6 +177,7 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
                     "--enable" => Action::Enable,
                     "--pause" => Action::Pause,
                     "--resume" => Action::Resume,
+                    "--upgrade" => Action::Upgrade,
                     "--clear" => Action::Clear,
                     "--uninstall" => Action::Uninstall,
                     _ => return Err(USAGE.into()),
@@ -151,6 +212,8 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
     } else {
         if action == Action::Clear {
             println!("统计缓存已清理。");
+        } else if action == Action::Upgrade {
+            println!("统计脚本已升级至最新版，请重新部署 Rime。");
         }
         print_report(&report);
     }

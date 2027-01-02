@@ -94,6 +94,37 @@ async fn export_input_statistics(
 }
 
 #[tauri::command]
+async fn export_input_statistics_image(bytes: Vec<u8>) -> Result<Option<String>, String> {
+    if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 {
+        return Err("导出图片数据异常".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Write;
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("保存输入统计卡片")
+            .set_file_name("omr-input-statistics.png")
+            .add_filter("PNG 图片", &["png"])
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        let dir = path
+            .parent()
+            .ok_or_else(|| "无法确定保存目录".to_string())?;
+        let mut file =
+            tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("创建临时文件失败（{e}）"))?;
+        file.write_all(&bytes)
+            .and_then(|_| file.as_file().sync_all())
+            .map_err(|e| format!("写入图片失败（{e}）"))?;
+        file.persist(&path)
+            .map_err(|e| format!("保存图片失败（{}）", e.error))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| format!("导出图片任务异常（{e}）"))?
+}
+
+#[tauri::command]
 async fn execute_update(
     app: AppHandle,
     state: tauri::State<'_, app_update::AppUpdateState>,
@@ -195,6 +226,7 @@ pub fn run() {
             check_model_config,
             input_statistics,
             export_input_statistics,
+            export_input_statistics_image,
             execute_update,
             select_directory,
             open_directory_in_manager,

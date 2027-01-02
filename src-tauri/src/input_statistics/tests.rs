@@ -120,10 +120,16 @@ fn cache_size_only_includes_control_and_enabled_counters() {
     fs::write(f.data.join("other"), "keep").unwrap();
     f.row("a", 1440, "1 1 0 0 1 0 0 0 1 1");
     let report = f.report(6, 1440);
-    let size = ["control", "stats-a.bin", "stats-b.bin"]
-        .iter()
-        .map(|name| fs::metadata(f.data.join(name)).unwrap().len())
-        .sum::<u64>();
+    let size = [
+        "control",
+        "stats-a.bin",
+        "daily-a.bin",
+        "stats-b.bin",
+        "daily-b.bin",
+    ]
+    .iter()
+    .map(|name| fs::metadata(f.data.join(name)).unwrap().len())
+    .sum::<u64>();
     assert_eq!(report.cache_bytes, size);
     assert!(size > active.cache_bytes);
     let cleared = f.op(Action::Clear, &[]).unwrap();
@@ -171,11 +177,16 @@ fn rolling_hours_exclude_old_future_and_broken_slots() {
             lengths: [0, 6, 1, 0],
             choices: 7,
             first: 6,
-            commits: 7
+            commits: 7,
+            ..Counts::default()
         }
     );
+    assert_eq!(r.activity.active_minutes, 7);
+    assert_eq!(r.activity.peak_minute_chars, 4);
     assert!(r.notices.iter().any(|s| s.contains("不完整")));
     assert_eq!(f.report(1, now).total, r.hours[23]);
+    assert_eq!(f.report(6, now).bucket_minutes, 15);
+    assert_eq!(f.report(6, now).buckets.len(), 24);
     f.op(Action::Clear, &[]).unwrap();
     assert_eq!(f.report(24, now).total, Counts::default());
 }
@@ -251,10 +262,20 @@ fn lua_counters_match_rust_reader_when_lua_available() {
     local root = os.getenv("OMR_TEST_ROOT")
     local m=dofile(root.."/lua/omr_input_statistics.lua")
     local callback
+    local sel_idx = 0
+    local cand_type = "user_phrase"
     local ctx={
         commit_notifier={connect=function(_,f) callback=f; return {disconnect=function() callback=nil end} end},
-        composition={toSegmentation=function() return {size=0} end},
-        get_commit_text=function() return "測𠀀a1🙂" end
+        composition={
+            toSegmentation=function() return {size=1} end,
+            back=function() return {
+                selected_index = sel_idx,
+                get_selected_candidate=function() return {
+                    get_genuine=function() return { type = cand_type } end
+                } end
+            } end
+        },
+        get_commit_text=function() return "測𠀀a1🙂，!" end
     }
     rime_api={get_user_data_dir=function() return root.."/" end}
     local env={engine={context=ctx,schema={schema_id="a"}}}
@@ -264,7 +285,11 @@ fn lua_counters_match_rust_reader_when_lua_available() {
     assert(m.func()==2)
     callback(ctx)
     minute=2880
+    sel_idx=6
+    cand_type="sentence"
     callback(ctx)
+    sel_idx=1
+    cand_type="phrase"
     callback(ctx)
     -- Minor backward clock adjustment (1 minute) must not wipe existing counters.
     minute=2879
@@ -273,6 +298,8 @@ fn lua_counters_match_rust_reader_when_lua_available() {
     callback(ctx)
     -- Counting resumes when the clock catches up.
     minute=2880
+    sel_idx=0
+    cand_type="phrase"
     callback(ctx)
     m.fini(env)
     assert(callback==nil)
@@ -286,24 +313,74 @@ fn lua_counters_match_rust_reader_when_lua_available() {
             .success())
     };
     execute();
-    let counts = f.report(24, 2880).total;
+    let report = f.report(24, 2880);
     assert_eq!(
-        counts,
+        report.total,
         Counts {
-            chars: 20,
+            chars: 28,
             han: 8,
             letters: 4,
             digits: 4,
             lengths: [0, 0, 0, 4],
             commits: 4,
-            ..Counts::default()
+            choices: 4,
+            first: 2,
+            rank_2_3: 1,
+            rank_4_5: 0,
+            rank_page: 1,
+            src_phrase: 2,
+            src_user: 1,
+            src_sentence: 1,
+            cjk_punct: 4,
+            ascii_punct: 4,
+            emoji: 4,
+            max_len: 7,
         }
     );
+    assert_eq!(report.activity.active_minutes, 2);
+    assert_eq!(report.activity.peak_minute_chars, 21);
+    assert_eq!(report.history.all_time_chars, 28);
+    assert!(report.history.total_days_active >= 1);
     let data = fs::read(f.data.join("stats-a.bin")).unwrap();
     assert!(data.iter().all(u8::is_ascii));
     f.op(Action::Pause, &[]).unwrap();
     execute();
     assert_eq!(fs::read(f.data.join("stats-a.bin")).unwrap(), data);
+}
+
+#[test]
+fn v2_daily_rows_and_streaks_aggregate_across_schemas() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a", "b"]).unwrap();
+    let now = 20_000 * 86_400 + 43_200; // day ~20000
+    let (today, _) = local_day_and_period(now);
+
+    let write_daily = |id: &str, day: i64, row: &str| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(f.data.join(format!("daily-{id}.bin")))
+            .unwrap();
+        use storage::DAILY_ROW_SIZE;
+        file.seek(SeekFrom::Start(
+            21 + (day % 365) as u64 * DAILY_ROW_SIZE as u64,
+        ))
+        .unwrap();
+        let line = format!("{day} {row}");
+        writeln!(file, "{line:<191}").unwrap();
+    };
+
+    // 20 counts + active_minutes + peak_minute_chars + 4 periods
+    let sample = "12 10 1 1 0 2 1 1 4 3 1 0 0 2 1 1 0 0 0 5 3 6 0 4 8 0";
+    write_daily("a", today - 2, sample);
+    write_daily("a", today - 1, sample);
+    write_daily("b", today, sample);
+
+    let report = inspect(&Store::open(f.root.to_str().unwrap()).unwrap(), 24, now).unwrap();
+    assert_eq!(report.history.total_days_active, 3);
+    assert_eq!(report.history.streak_days, 3);
+    assert_eq!(report.history.all_time_chars, 36);
+    assert_eq!(report.history.best_day_chars, 12);
+    assert_eq!(report.history.periods, [0, 12, 24, 0]);
 }
 
 #[test]

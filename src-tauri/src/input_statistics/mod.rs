@@ -2,9 +2,10 @@ mod patch;
 mod storage;
 
 use crate::rime_core::{read_yaml, DefaultConfig};
-use chrono::Utc;
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
-use storage::{Store, ROW_SIZE};
+use std::collections::BTreeMap;
+use storage::{Store, DAILY_ROW_SIZE, ROW_SIZE};
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +24,7 @@ pub enum Action {
     Resume,
     Clear,
     Uninstall,
+    Upgrade,
 }
 
 #[derive(Debug, Default, Copy, Clone, Serialize, Deserialize, PartialEq)]
@@ -36,6 +38,26 @@ pub struct Counts {
     pub choices: u64,
     pub first: u64,
     pub commits: u64,
+    #[serde(default)]
+    pub rank_2_3: u64,
+    #[serde(default)]
+    pub rank_4_5: u64,
+    #[serde(default)]
+    pub rank_page: u64,
+    #[serde(default)]
+    pub src_phrase: u64,
+    #[serde(default)]
+    pub src_user: u64,
+    #[serde(default)]
+    pub src_sentence: u64,
+    #[serde(default)]
+    pub cjk_punct: u64,
+    #[serde(default)]
+    pub ascii_punct: u64,
+    #[serde(default)]
+    pub emoji: u64,
+    #[serde(default)]
+    pub max_len: u64,
 }
 
 impl Counts {
@@ -50,10 +72,69 @@ impl Counts {
         self.choices += other.choices;
         self.first += other.first;
         self.commits += other.commits;
+        self.rank_2_3 += other.rank_2_3;
+        self.rank_4_5 += other.rank_4_5;
+        self.rank_page += other.rank_page;
+        self.src_phrase += other.src_phrase;
+        self.src_user += other.src_user;
+        self.src_sentence += other.src_sentence;
+        self.cjk_punct += other.cjk_punct;
+        self.ascii_punct += other.ascii_punct;
+        self.emoji += other.emoji;
+        if other.max_len > self.max_len {
+            self.max_len = other.max_len;
+        }
     }
 }
 
+#[derive(Debug, Default, Copy, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub active_minutes: u64,
+    pub peak_minute_chars: u64,
+    pub peak_minute_time: Option<i64>,
+    pub longest_streak_minutes: u64,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyRecord {
+    pub day_index: i64,
+    pub date: String,
+    pub total: Counts,
+    pub active_minutes: u64,
+    pub peak_minute_chars: u64,
+    pub periods: [u64; 4],
+}
+
+impl DailyRecord {
+    fn merge(&mut self, other: &Self) {
+        self.total.add(&other.total);
+        self.active_minutes += other.active_minutes;
+        if other.peak_minute_chars > self.peak_minute_chars {
+            self.peak_minute_chars = other.peak_minute_chars;
+        }
+        for (a, b) in self.periods.iter_mut().zip(other.periods) {
+            *a += b;
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySummary {
+    pub days: Vec<DailyRecord>,
+    pub streak_days: u64,
+    pub total_days_active: u64,
+    pub best_day_chars: u64,
+    pub best_day_date: Option<String>,
+    pub all_time_chars: u64,
+    pub all_time_commits: u64,
+    pub periods: [u64; 4],
+}
+
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Schema {
     pub id: String,
     pub name: String,
@@ -61,20 +142,40 @@ pub struct Schema {
     pub deployed: bool,
     pub total: Counts,
     pub hours: Vec<Counts>,
+    #[serde(default)]
+    pub buckets: Vec<Counts>,
+    #[serde(default)]
+    pub activity: Activity,
+    #[serde(default)]
+    pub history: HistorySummary,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub status: Status,
+    #[serde(default)]
+    pub script_outdated: bool,
     pub start_time: i64,
     pub generated_at: i64,
     pub cache_dir: String,
     pub cache_bytes: u64,
+    #[serde(default = "default_bucket_minutes")]
+    pub bucket_minutes: usize,
     pub schemas: Vec<Schema>,
     pub total: Counts,
     pub hours: Vec<Counts>,
+    #[serde(default)]
+    pub buckets: Vec<Counts>,
+    #[serde(default)]
+    pub activity: Activity,
+    #[serde(default)]
+    pub history: HistorySummary,
     pub notices: Vec<String>,
+}
+
+fn default_bucket_minutes() -> usize {
+    60
 }
 
 #[derive(Deserialize)]
@@ -99,6 +200,31 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn epoch_date() -> NaiveDate {
+    NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
+}
+
+fn local_day_and_period(timestamp: i64) -> (i64, usize) {
+    if let Some(dt) = Local.timestamp_opt(timestamp, 0).single() {
+        let day_index = dt
+            .date_naive()
+            .signed_duration_since(epoch_date())
+            .num_days();
+        let period = (dt.hour() as usize / 6).min(3);
+        (day_index, period)
+    } else {
+        (
+            timestamp.div_euclid(86400),
+            ((timestamp.rem_euclid(86400)) / 21600) as usize,
+        )
+    }
+}
+
+fn day_index_to_date(day_index: i64) -> String {
+    let date = epoch_date() + chrono::Duration::days(day_index);
+    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
 fn schemas(store: &Store, notices: &mut Vec<String>) -> Vec<Schema> {
@@ -135,9 +261,76 @@ fn schemas(store: &Store, notices: &mut Vec<String>) -> Vec<Schema> {
             enabled: false,
             total: Counts::default(),
             hours: vec![],
+            buckets: vec![],
+            activity: Activity::default(),
+            history: HistorySummary::default(),
         });
     }
     schemas
+}
+
+fn parse_counts(vals: &[u64]) -> Option<Counts> {
+    if vals.len() != 10 && vals.len() != 20 {
+        return None;
+    }
+    let (chars, han, letters, digits) = (vals[0], vals[1], vals[2], vals[3]);
+    let lengths = [vals[4], vals[5], vals[6], vals[7]];
+    let commits: u64 = lengths.iter().sum();
+    let (choices, first) = (vals[8], vals[9]);
+    let (
+        rank_2_3,
+        rank_4_5,
+        rank_page,
+        src_phrase,
+        src_user,
+        src_sentence,
+        cjk_punct,
+        ascii_punct,
+        emoji,
+        max_len,
+    ) = if vals.len() == 20 {
+        (
+            vals[10], vals[11], vals[12], vals[13], vals[14], vals[15], vals[16], vals[17],
+            vals[18], vals[19],
+        )
+    } else {
+        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    };
+    if han + letters + digits + cjk_punct + ascii_punct + emoji > chars
+        || first > choices
+        || choices > commits
+        || commits == 0
+        || lengths[0] + 2 * lengths[1] + 3 * lengths[2] + 5 * lengths[3] > chars
+    {
+        return None;
+    }
+    if vals.len() == 20
+        && (first + rank_2_3 + rank_4_5 + rank_page != choices
+            || src_phrase + src_user + src_sentence != choices
+            || max_len > chars)
+    {
+        return None;
+    }
+    Some(Counts {
+        chars,
+        han,
+        letters,
+        digits,
+        lengths,
+        commits,
+        choices,
+        first,
+        rank_2_3,
+        rank_4_5,
+        rank_page,
+        src_phrase,
+        src_user,
+        src_sentence,
+        cjk_punct,
+        ascii_punct,
+        emoji,
+        max_len,
+    })
 }
 
 // See resources/input_statistics.lua. Reject damaged, misplaced or impossible rows.
@@ -150,37 +343,160 @@ fn decode(row: &[u8], slot: usize) -> Option<(i64, Counts)> {
     if minute <= 0 || minute % 1440 != slot as i64 {
         return None;
     }
-    let mut next = || fields.next()?.parse::<u32>().ok().map(u64::from);
-    let (chars, han, letters, digits) = (next()?, next()?, next()?, next()?);
-    let lengths = [next()?, next()?, next()?, next()?];
-    let commits = lengths.iter().sum();
-    let (choices, first) = (next()?, next()?);
-    if fields.next().is_some()
-        || han + letters + digits > chars
-        || first > choices
-        || choices > commits
-        || commits == 0
-        || lengths[0] + 2 * lengths[1] + 3 * lengths[2] + 5 * lengths[3] > chars
-    {
-        return None;
+    let mut vals = Vec::with_capacity(20);
+    for token in fields {
+        vals.push(u64::from(token.parse::<u32>().ok()?));
     }
-    Some((
-        minute,
-        Counts {
-            chars,
-            han,
-            letters,
-            digits,
-            lengths,
-            commits,
-            choices,
-            first,
-        },
-    ))
+    let counts = parse_counts(&vals)?;
+    Some((minute, counts))
 }
 
-fn aggregate(data: &[u8], start: i64, hours: &mut [Counts]) -> bool {
+fn decode_daily(row: &[u8], slot: usize) -> Option<DailyRecord> {
+    if row.len() != DAILY_ROW_SIZE || row.last() != Some(&b'\n') {
+        return None;
+    }
+    let mut fields = std::str::from_utf8(row).ok()?.split_ascii_whitespace();
+    let day_index = fields.next()?.parse::<i64>().ok()?;
+    if day_index <= 0 || day_index % 365 != slot as i64 {
+        return None;
+    }
+    let mut vals = Vec::with_capacity(26);
+    for token in fields {
+        vals.push(token.parse::<u64>().ok()?);
+    }
+    if vals.len() != 26 {
+        return None;
+    }
+    let total = parse_counts(&vals[..20])?;
+    let active_minutes = vals[20];
+    let peak_minute_chars = vals[21];
+    let periods = [vals[22], vals[23], vals[24], vals[25]];
+    if peak_minute_chars > total.chars || periods.iter().sum::<u64>() > total.chars {
+        return None;
+    }
+    Some(DailyRecord {
+        day_index,
+        date: day_index_to_date(day_index),
+        total,
+        active_minutes,
+        peak_minute_chars,
+        periods,
+    })
+}
+
+fn bucket_minutes_for_hours(hours: usize) -> usize {
+    if hours <= 6 {
+        15
+    } else if hours <= 12 {
+        30
+    } else {
+        60
+    }
+}
+
+fn compute_activity(active: &BTreeMap<i64, u64>) -> Activity {
+    if active.is_empty() {
+        return Activity::default();
+    }
+    let mut peak_minute_chars = 0u64;
+    let mut peak_minute_time = None;
+    let mut longest_streak = 0u64;
+    let mut seg_start: Option<i64> = None;
+    let mut prev: Option<i64> = None;
+
+    for (&minute, &chars) in active {
+        if chars >= peak_minute_chars {
+            peak_minute_chars = chars;
+            peak_minute_time = Some(minute * 60);
+        }
+        match prev {
+            Some(p) if minute - p <= 2 => {
+                let len = (minute - seg_start.unwrap_or(minute) + 1) as u64;
+                if len > longest_streak {
+                    longest_streak = len;
+                }
+            }
+            _ => {
+                seg_start = Some(minute);
+                if longest_streak < 1 {
+                    longest_streak = 1;
+                }
+            }
+        }
+        prev = Some(minute);
+    }
+
+    Activity {
+        active_minutes: active.len() as u64,
+        peak_minute_chars,
+        peak_minute_time,
+        longest_streak_minutes: longest_streak,
+    }
+}
+
+fn build_history(daily_map: &BTreeMap<i64, DailyRecord>, today: i64) -> HistorySummary {
+    let earliest = today - 364;
+    let mut days: Vec<DailyRecord> = daily_map
+        .range(earliest..=today)
+        .map(|(_, r)| r.clone())
+        .collect();
+    days.sort_by_key(|r| r.day_index);
+
+    let mut best_day_chars = 0u64;
+    let mut best_day_date = None;
+    let mut all_time_chars = 0u64;
+    let mut all_time_commits = 0u64;
+    let mut periods = [0u64; 4];
+
+    for day in &days {
+        all_time_chars += day.total.chars;
+        all_time_commits += day.total.commits;
+        if day.total.chars >= best_day_chars && day.total.chars > 0 {
+            best_day_chars = day.total.chars;
+            best_day_date = Some(day.date.clone());
+        }
+        for (a, b) in periods.iter_mut().zip(day.periods) {
+            *a += b;
+        }
+    }
+
+    // Streak: count consecutive active days ending at today (or yesterday if today has no commits yet).
+    let mut streak_days = 0u64;
+    let mut cursor = if daily_map.contains_key(&today) {
+        today
+    } else if daily_map.contains_key(&(today - 1)) {
+        today - 1
+    } else {
+        today + 1
+    };
+    while daily_map.contains_key(&cursor) {
+        streak_days += 1;
+        cursor -= 1;
+    }
+
+    HistorySummary {
+        total_days_active: days.len() as u64,
+        days,
+        streak_days,
+        best_day_chars,
+        best_day_date,
+        all_time_chars,
+        all_time_commits,
+        periods,
+    }
+}
+
+fn aggregate(
+    data: &[u8],
+    start: i64,
+    hours: &mut [Counts],
+    bucket_minutes: usize,
+    buckets: &mut [Counts],
+    active_minutes: &mut BTreeMap<i64, u64>,
+    fallback_days: &mut BTreeMap<i64, DailyRecord>,
+) -> bool {
     let mut valid = true;
+    let end = start + hours.len() as i64 * 60;
     for (slot, row) in data.chunks(ROW_SIZE).enumerate() {
         if row.iter().all(|b| *b == 0) {
             continue;
@@ -189,8 +505,50 @@ fn aggregate(data: &[u8], start: i64, hours: &mut [Counts]) -> bool {
             valid = false;
             continue;
         };
-        if (start..start + hours.len() as i64 * 60).contains(&minute) {
-            hours[((minute - start) / 60) as usize].add(&counts);
+        if (start..end).contains(&minute) {
+            let offset = (minute - start) as usize;
+            hours[offset / 60].add(&counts);
+            let b_idx = offset / bucket_minutes;
+            if b_idx < buckets.len() {
+                buckets[b_idx].add(&counts);
+            }
+            *active_minutes.entry(minute).or_insert(0) += counts.chars;
+
+            let (day_index, period) = local_day_and_period(minute * 60);
+            let entry = fallback_days
+                .entry(day_index)
+                .or_insert_with(|| DailyRecord {
+                    day_index,
+                    date: day_index_to_date(day_index),
+                    total: Counts::default(),
+                    active_minutes: 0,
+                    peak_minute_chars: 0,
+                    periods: [0; 4],
+                });
+            entry.total.add(&counts);
+            entry.active_minutes += 1;
+            if counts.chars > entry.peak_minute_chars {
+                entry.peak_minute_chars = counts.chars;
+            }
+            entry.periods[period] += counts.chars;
+        }
+    }
+    valid
+}
+
+fn aggregate_daily(data: &[u8], today: i64, daily_map: &mut BTreeMap<i64, DailyRecord>) -> bool {
+    let mut valid = true;
+    let earliest = today - 364;
+    for (slot, row) in data.chunks(DAILY_ROW_SIZE).enumerate() {
+        if row.iter().all(|b| *b == 0) {
+            continue;
+        }
+        let Some(record) = decode_daily(row, slot) else {
+            valid = false;
+            continue;
+        };
+        if (earliest..=today).contains(&record.day_index) {
+            daily_map.insert(record.day_index, record);
         }
     }
     valid
@@ -200,25 +558,41 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
     let control = store.control()?;
     // UTC minutes, including the current minute. Localize only for display.
     let start = now / 60 + 1 - hours as i64 * 60;
+    let bucket_minutes = bucket_minutes_for_hours(hours);
+    let bucket_count = (hours * 60).div_ceil(bucket_minutes);
+    let (today, _) = local_day_and_period(now);
     let mut notices = vec![];
     let schemas = schemas(store, &mut notices);
     let cache_bytes = store.cache_bytes(&control.ids);
+    let script_matches = store.script_matches();
+    let script_outdated =
+        control.status != Status::Off && script_matches && !store.script_is_latest();
+
     let mut report = Report {
         status: control.status,
+        script_outdated,
         schemas,
         notices,
         start_time: start * 60,
         generated_at: now,
         cache_dir: store.data_dir().display().to_string(),
         cache_bytes,
+        bucket_minutes,
         total: Counts::default(),
         hours: vec![Counts::default(); hours],
+        buckets: vec![Counts::default(); bucket_count],
+        activity: Activity::default(),
+        history: HistorySummary::default(),
     };
-    if control.status != Status::Off && !store.script_matches() {
+    if control.status != Status::Off && !script_matches {
         report
             .notices
             .push("统计脚本缺失或与当前版本不一致，请检查 lua/omr_input_statistics.lua。".into());
     }
+
+    let mut global_active: BTreeMap<i64, u64> = BTreeMap::new();
+    let mut global_daily: BTreeMap<i64, DailyRecord> = BTreeMap::new();
+
     for id in control.ids {
         let index = report
             .schemas
@@ -231,14 +605,31 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
                     deployed: false,
                     enabled: true,
                     hours: vec![],
+                    buckets: vec![],
                     total: Counts::default(),
+                    activity: Activity::default(),
+                    history: HistorySummary::default(),
                 });
                 report.schemas.len() - 1
             });
         let schema = &mut report.schemas[index];
         schema.enabled = true;
         schema.hours.resize(hours, Counts::default());
-        match store.read_rows(&id, |rows| aggregate(rows, start, &mut schema.hours)) {
+        schema.buckets.resize(bucket_count, Counts::default());
+
+        let mut schema_active: BTreeMap<i64, u64> = BTreeMap::new();
+        let mut fallback_days: BTreeMap<i64, DailyRecord> = BTreeMap::new();
+        match store.read_rows(&id, |rows| {
+            aggregate(
+                rows,
+                start,
+                &mut schema.hours,
+                bucket_minutes,
+                &mut schema.buckets,
+                &mut schema_active,
+                &mut fallback_days,
+            )
+        }) {
             Ok(false) => {
                 report
                     .notices
@@ -247,12 +638,48 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
             Ok(true) => {}
             Err(err) => report.notices.push(err),
         }
+
+        let mut schema_daily: BTreeMap<i64, DailyRecord> = BTreeMap::new();
+        match store.read_daily_rows(&id, |rows| aggregate_daily(rows, today, &mut schema_daily)) {
+            Ok(false) => {
+                report
+                    .notices
+                    .push(format!("{id} 有不完整的每日历史数据，已跳过。"));
+            }
+            Ok(true) => {}
+            Err(err) => report.notices.push(err),
+        }
+        // Fallback: if daily file doesn't have a day yet (e.g. legacy v1 script), backfill from 24h rows.
+        for (day_index, rec) in fallback_days {
+            schema_daily.entry(day_index).or_insert(rec);
+        }
+
+        schema.activity = compute_activity(&schema_active);
+        schema.history = build_history(&schema_daily, today);
+
+        for (&m, &c) in &schema_active {
+            *global_active.entry(m).or_insert(0) += c;
+        }
+        for (day_index, rec) in schema_daily {
+            global_daily
+                .entry(day_index)
+                .and_modify(|existing| existing.merge(&rec))
+                .or_insert(rec);
+        }
+
         for (sum, row) in report.hours.iter_mut().zip(&schema.hours) {
             sum.add(row);
             schema.total.add(row);
         }
+        for (sum, row) in report.buckets.iter_mut().zip(&schema.buckets) {
+            sum.add(row);
+        }
         report.total.add(&schema.total);
     }
+
+    report.activity = compute_activity(&global_active);
+    report.history = build_history(&global_daily, today);
+
     if report.schemas.iter().any(|s| s.deployed != s.enabled) {
         report.notices.push(
             if report.status == Status::Off {
@@ -302,6 +729,7 @@ pub fn run(target: &str, action: Action, ids: Vec<String>, hours: usize) -> Resu
                 Action::Clear | Action::Uninstall => {
                     store.reset(state, action == Action::Uninstall)?
                 }
+                Action::Upgrade => store.upgrade_script(&state.ids)?,
                 _ => unreachable!(),
             }
         }

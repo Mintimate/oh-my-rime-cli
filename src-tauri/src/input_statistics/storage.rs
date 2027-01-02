@@ -13,17 +13,21 @@ use tempfile::NamedTempFile;
 const SCRIPT: &[u8] = include_bytes!("../../resources/input_statistics.lua");
 const HEADER: &[u8] = b"OMR1\n000000000000000\n";
 pub(super) const ROW_SIZE: usize = 128;
+pub(super) const DAILY_ROW_SIZE: usize = 192;
 const CAPACITY: usize = ROW_SIZE * 1440 + HEADER.len();
+const DAILY_CAPACITY: usize = DAILY_ROW_SIZE * 365 + HEADER.len();
 const TEXT_LIMIT: usize = 1024 * 1024;
 
 fn managed_script(script: &[u8]) -> bool {
-    // Also accept the exact script from 2e704e1 (LF or CRLF). Upgrading OMR
-    // must not prevent resuming or uninstalling an existing installation.
+    // Also accept previous official script versions (LF or CRLF). Upgrading OMR
+    // must not prevent resuming, upgrading, or uninstalling an existing installation.
     script == SCRIPT
         || matches!(
             format!("{:x}", Sha256::digest(script)).as_str(),
             "bdae66cbca12eb238f91ca29e06fb039923100fa33219b730957b33d12e98956"
                 | "6a70cc200f945981951dcfb1488f6c3d1e7e85981600ab1438140c05fc4902e8"
+                | "1b2dd81c140e1362e40b0c8af6962c36e3fb12690413f3db83e431aa8a21d116"
+                | "d36021d5d8fe329e6769f6feb3c471d1c5660a89e3c39c82d931fd4f48407e7c"
         )
 }
 
@@ -221,8 +225,21 @@ impl Store {
                 .is_some_and(managed_script)
     }
 
+    pub fn script_is_latest(&self) -> bool {
+        check_dir(&self.root.join("lua")) == Ok(true)
+            && read(&self.root.join(SCRIPT_PATH), TEXT_LIMIT)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(SCRIPT)
+    }
+
     fn path(&self, id: &str) -> PathBuf {
         self.data.join(format!("stats-{id}.bin"))
+    }
+
+    fn daily_path(&self, id: &str) -> PathBuf {
+        self.data.join(format!("daily-{id}.bin"))
     }
 
     fn counter(&self, id: &str) -> Result<Vec<u8>, String> {
@@ -237,8 +254,33 @@ impl Store {
         Ok(bytes)
     }
 
+    fn daily_counter(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(bytes) = read(&self.daily_path(id), DAILY_CAPACITY)? else {
+            return Ok(None);
+        };
+        if bytes.len() < HEADER.len()
+            || !bytes.starts_with(b"OMR1\n")
+            || bytes[HEADER.len() - 1] != b'\n'
+            || !bytes[5..HEADER.len() - 1].iter().all(u8::is_ascii_digit)
+        {
+            return Err(format!("{id} 的每日统计文件格式无效"));
+        }
+        Ok(Some(bytes))
+    }
+
     pub fn read_rows(&self, id: &str, read: impl FnOnce(&[u8]) -> bool) -> Result<bool, String> {
         let bytes = self.counter(id)?;
+        Ok(read(&bytes[HEADER.len()..]))
+    }
+
+    pub fn read_daily_rows(
+        &self,
+        id: &str,
+        read: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<bool, String> {
+        let Some(bytes) = self.daily_counter(id)? else {
+            return Ok(true);
+        };
         Ok(read(&bytes[HEADER.len()..]))
     }
 
@@ -284,9 +326,11 @@ impl Store {
             .filter(|m| m.is_file())
             .map_or(0, |m| m.len());
         for id in ids {
-            if let Ok(meta) = fs::symlink_metadata(self.path(id)) {
-                if meta.is_file() {
-                    total = total.saturating_add(meta.len());
+            for path in [self.path(id), self.daily_path(id)] {
+                if let Ok(meta) = fs::symlink_metadata(path) {
+                    if meta.is_file() {
+                        total = total.saturating_add(meta.len());
+                    }
                 }
             }
         }
@@ -300,7 +344,10 @@ impl Store {
             let entry = entry.map_err(|e| format!("读取统计目录失败（{e}）"))?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name == "control" || (name.starts_with("stats-") && name.ends_with(".bin")) {
+            if name == "control"
+                || ((name.starts_with("stats-") || name.starts_with("daily-"))
+                    && name.ends_with(".bin"))
+            {
                 return Ok(true);
             }
         }
@@ -330,6 +377,11 @@ impl Store {
             changes.push(self.patch(id, true)?);
             changes.push(Change {
                 path: self.path(id),
+                before: None,
+                after: Some(HEADER.to_vec()),
+            });
+            changes.push(Change {
+                path: self.daily_path(id),
                 before: None,
                 after: Some(HEADER.to_vec()),
             });
@@ -370,6 +422,41 @@ impl Store {
             }
         }
         result
+    }
+
+    pub fn upgrade_script(&self, ids: &[String]) -> Result<(), String> {
+        check_dir(&self.root.join("lua"))?;
+        let path = self.root.join(SCRIPT_PATH);
+        let Some(existing) = read(&path, TEXT_LIMIT)? else {
+            return Err("统计脚本缺失，请卸载后重新安装".into());
+        };
+        if !managed_script(&existing) {
+            return Err(
+                "统计脚本已被手动修改，无法自动升级，请检查 lua/omr_input_statistics.lua".into(),
+            );
+        }
+        let mut changes = Vec::new();
+        if existing != SCRIPT {
+            changes.push(Change {
+                path,
+                before: Some(existing),
+                after: Some(SCRIPT.to_vec()),
+            });
+        }
+        for id in ids {
+            let daily = self.daily_path(id);
+            if !daily.try_exists().map_err(|e| e.to_string())? {
+                changes.push(Change {
+                    path: daily,
+                    before: None,
+                    after: Some(HEADER.to_vec()),
+                });
+            }
+        }
+        if !changes.is_empty() {
+            apply(&changes)?;
+        }
+        Ok(())
     }
 
     pub fn switch(&self, state: &mut Control, status: Status) -> Result<(), String> {
@@ -422,6 +509,19 @@ impl Store {
                 changes.push(Change {
                     path,
                     before,
+                    after: (!uninstall).then(|| HEADER.to_vec()),
+                });
+            }
+            let daily = self.daily_path(id);
+            let daily_before = if daily.try_exists().map_err(|e| e.to_string())? {
+                self.daily_counter(id)?
+            } else {
+                None
+            };
+            if daily_before.is_some() || !uninstall {
+                changes.push(Change {
+                    path: daily,
+                    before: daily_before,
                     after: (!uninstall).then(|| HEADER.to_vec()),
                 });
             }
