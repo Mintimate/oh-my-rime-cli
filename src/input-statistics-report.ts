@@ -409,3 +409,107 @@ export function validReport(data: Report) {
     data.notices.every((n) => typeof n === "string")
   );
 }
+
+export const formatNumber = (n: number) => n.toLocaleString("zh-CN");
+export const compactAxis = (n: number) =>
+  n >= 10000
+    ? (n / 10000).toFixed(n % 10000 === 0 ? 0 : 1) + "万"
+    : formatNumber(n);
+export const formatDuration = (minutes: number) => {
+  if (minutes <= 0) return "0 分钟";
+  if (minutes < 60) return `${minutes} 分钟`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+};
+
+export function buildComposition(c: Counts) {
+  const cjkP = c.cjkPunct ?? 0;
+  const asciiP = c.asciiPunct ?? 0;
+  const emoji = c.emoji ?? 0;
+  const hasDetailed = cjkP + asciiP + emoji > 0;
+  const other = Math.max(
+    0,
+    c.chars - c.han - c.letters - c.digits - cjkP - asciiP - emoji,
+  );
+  const segments = [
+    {
+      key: "han",
+      label: "汉字",
+      value: c.han,
+      color: "var(--stats-han)",
+      hex: "#3976df",
+    },
+    {
+      key: "letters",
+      label: hasDetailed ? "英文" : "英文字母",
+      value: c.letters,
+      color: "var(--stats-letter)",
+      hex: "#24ac90",
+    },
+    {
+      key: "digits",
+      label: "数字",
+      value: c.digits,
+      color: "var(--stats-digit)",
+      hex: "#9475d7",
+    },
+  ];
+  if (hasDetailed) {
+    segments.push(
+      {
+        key: "cjkP",
+        label: "中文标点",
+        value: cjkP,
+        color: "var(--stats-cjk-punct)",
+        hex: "#e5933a",
+      },
+      {
+        key: "asciiP",
+        label: "英文标点",
+        value: asciiP,
+        color: "var(--stats-ascii-punct)",
+        hex: "#df6b8f",
+      },
+      {
+        key: "emoji",
+        label: "Emoji",
+        value: emoji,
+        color: "var(--stats-emoji)",
+        hex: "#eab308",
+      },
+    );
+  }
+  segments.push({
+    key: "other",
+    label: "其他",
+    value: other,
+    color: "var(--stats-other)",
+    hex: "#a2afc6",
+  });
+  return segments;
+}
+
+export function heatmapScale(days: DailyRecord[]) {
+  const nonZeroChars = days
+    .map((d) => d.total.chars)
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
+  const q = (p: number) =>
+    nonZeroChars.length
+      ? nonZeroChars[
+          Math.min(nonZeroChars.length - 1, Math.floor(nonZeroChars.length * p))
+        ]
+      : 0;
+  const t1 = Math.max(1, q(0.25));
+  const t2 = Math.max(t1 + 1, q(0.55));
+  const t3 = Math.max(t2 + 1, q(0.82));
+
+  return (chars: number) => {
+    if (chars <= 0) return 0;
+    if (chars <= t1) return 1;
+    if (chars <= t2) return 2;
+    if (chars <= t3) return 3;
+    return 4;
+  };
+}

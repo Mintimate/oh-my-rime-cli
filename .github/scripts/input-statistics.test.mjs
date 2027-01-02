@@ -8,6 +8,15 @@ const { module: stats } = await runnerImport(
     configFile: false,
   },
 );
+const { module: share } = await runnerImport(
+  "./src/input-statistics-share.ts",
+  {
+    configFile: false,
+  },
+);
+const { module: card } = await runnerImport("./src/input-statistics-card.ts", {
+  configFile: false,
+});
 
 function counts(chars) {
   return {
@@ -131,4 +140,115 @@ test("preview accepts old reports and rejects malformed nested data", () => {
   assert.equal(stats.validReport({ ...data, history: {} }), false);
   data.schemas[0].history.days[0].periods = null;
   assert.equal(stats.validReport(data), false);
+});
+
+const options = {
+  theme: "mint_light_blue",
+  showPersona: true,
+  showKpis: true,
+  showTrend: true,
+  showComposition: true,
+  showInsights: true,
+  showHeatmap: true,
+  showSchema: true,
+  showMilestones: true,
+};
+
+test("hidden share modules leave no counts, schema names or streaks in the header", () => {
+  const data = report();
+  data.cacheDir = "/local/private-cache";
+  data.schemas[0].name = "private schema";
+  data.schemas[0].history.streakDays = 27;
+  const prepared = share.prepareShareCard(data, "7d", "a");
+  const full = share.buildCardPayload(prepared, options);
+  assert.equal(full.schemaLabel, "private schema");
+  assert.equal(full.kpis[0].value, "15");
+  assert.match(full.persona.title, /27 天/);
+  assert.equal(full.bars.length, 7);
+  assert.doesNotMatch(JSON.stringify(full), /private-cache/);
+
+  const hidden = { ...options, showMilestones: false, showSchema: false };
+  assert.doesNotMatch(
+    JSON.stringify(share.buildCardPayload(prepared, hidden)),
+    /private schema|27 天/,
+  );
+  for (const key of Object.keys(hidden))
+    if (key.startsWith("show")) hidden[key] = false;
+  const minimal = share.buildCardPayload(prepared, hidden);
+  assert.doesNotMatch(minimal.title, /\d|%/);
+  for (const key of [
+    "persona",
+    "kpis",
+    "bars",
+    "segments",
+    "insights",
+    "heatmap",
+    "schemaLabel",
+  ]) {
+    assert.equal(minimal[key], undefined);
+  }
+});
+
+test("share card uses eligible v2 samples for ranks and sources and never infers pagination", () => {
+  const data = report();
+  data.total = {
+    ...counts(100),
+    first: 16,
+    srcSentence: 8,
+    srcPhrase: 12,
+    rankPage: 4,
+  };
+  data.activity.periods = [0, 0, 100, 0];
+  const payload = share.buildCardPayload(
+    share.prepareShareCard(data, "1h", ""),
+    options,
+  );
+  assert.equal(payload.persona.badge, "整句大师");
+  assert.match(payload.insights.rankSummary, /第 6 位及以后占 20.0%/);
+  assert.match(payload.insights.sourceSummary, /整句 40%/);
+  assert.equal(payload.kpis[2].value, "16.0%");
+  assert.doesNotMatch(JSON.stringify(payload), /首页|翻页/);
+
+  data.total = { ...counts(100), first: 1, srcPhrase: 1 };
+  const mixed = share.buildCardPayload(
+    share.prepareShareCard(data, "1h", ""),
+    options,
+  );
+  assert.doesNotMatch(mixed.persona.funFacts.join(), /前五位|首页|翻页/);
+});
+
+test("annual share heatmap shows exactly 365 days for every weekday", () => {
+  for (let day = today; day < today + 7; day++) {
+    const data = report();
+    data.todayIndex = day;
+    data.history.days = [day - 364, day].map((dayIndex) => ({
+      dayIndex,
+      total: counts(10),
+    }));
+    const prepared = share.prepareShareCard(data, "1h", "");
+    const cells = prepared.heatmap.cells.filter((c) => c.level >= 0);
+    assert.equal(cells.length, 365);
+    assert.ok(cells[0].level > 0 && cells[364].level > 0);
+    assert.equal(cells.filter((c) => c.level > 0).length, 2);
+  }
+});
+
+test("legacy reports do not invent history or rank data", () => {
+  const data = report();
+  delete data.history;
+  const payload = share.buildCardPayload(
+    share.prepareShareCard(data, "1h", ""),
+    options,
+  );
+  assert.equal(payload.heatmap, undefined);
+  assert.doesNotMatch(payload.footerLeft, /打卡|连续|一年/);
+  assert.doesNotMatch(payload.insights.rankSummary, /第 6 位|前五位/);
+});
+
+test("PNG encoding rejects failure and can retry the current canvas", async () => {
+  const png = new Blob(["retry"], { type: "image/png" });
+  const results = [null, png];
+  const canvas = { toBlob: (callback) => callback(results.shift()) };
+  await assert.rejects(card.encodeStatisticsCard(canvas), /生成 PNG 失败/);
+  assert.equal(await card.encodeStatisticsCard(canvas), png);
 });

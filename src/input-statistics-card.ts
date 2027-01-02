@@ -46,7 +46,7 @@ export type CardInsightBlock = {
 };
 
 export type CardHeatmapCell = {
-  level: number; // -1 future, 0..4 intensity
+  level: number; // -1 outside window, 0..4 intensity
 };
 
 export type StatisticsCardPayload = {
@@ -54,8 +54,7 @@ export type StatisticsCardPayload = {
   eyebrow: string;
   title: string;
   subtitle: string;
-  schemaLabel: string;
-  showSchema: boolean;
+  schemaLabel?: string;
   persona?: CardPersona;
   kpis?: CardKpi[];
   segments?: CardSegment[];
@@ -258,10 +257,11 @@ export function drawStatisticsCard(
   ctx.fillStyle = p.muted;
   ctx.font = `400 13px ${font}`;
   const subParts = [payload.subtitle];
-  if (payload.showSchema && payload.schemaLabel) {
+  if (payload.schemaLabel) {
     const label =
       payload.schemaLabel.length > 48
-        ? Array.from(payload.schemaLabel).slice(0, 46).join("") + "…"
+        ? Array.from(payload.schemaLabel.slice(0, 94)).slice(0, 46).join("") +
+          "…"
         : payload.schemaLabel;
     subParts.push(label);
   }
@@ -308,9 +308,9 @@ export function drawStatisticsCard(
       const gw = ctx.measureText(persona.grade).width + 22;
       gradeLeft = width - padX - 18 - gw;
       roundRect(ctx, gradeLeft, y + 16, gw, 26, 13);
-      ctx.fillStyle = p.accent;
+      ctx.fillStyle = p.accentText;
       ctx.fill();
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = p.bgEnd;
       ctx.fillText(persona.grade, gradeLeft + 11, y + 33);
     }
 
