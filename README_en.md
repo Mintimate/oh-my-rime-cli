@@ -28,7 +28,7 @@ Native-resolution macOS screenshots of the desktop application (2240 × 1520, lo
 - Choose Light, System, or Dark appearance with saved preferences.
 - Check for application updates, read release notes, download, verify signatures, install and restart. Prerelease updates are optional.
 - Share the Rust update core between the GUI and CLI, without uploading user configurations or collecting telemetry.
-- Opt in to local input statistics for selected schemas over the last 24 hours.
+- Opt in to local input statistics for selected schemas with 24 hours of minute counts and up to 365 days of daily totals.
 
 ## Download and install
 
@@ -90,7 +90,9 @@ Open **模型检测** and select your Rime user directory, or choose CLI option 
 
 Open **输入统计** or choose CLI option `7`. Select the deployed schemas to count, install the extension and redeploy Rime. This requires `librime-lua`. OMR can stay closed while you type. The extension is off by default.
 
-On the desktop, click **刷新报告** to refresh the last 6, 12 or 24 hours and filter the charts by schema. Expand **统计原理与本机缓存** to see the cache location and size or clear the counters. **导出 JSON** saves the full report for the selected period, regardless of the chart filter. Both desktop and CLI reports include the local cache path, schema names and hourly counts. Review these details before sharing a JSON file.
+On the desktop, click **刷新报告** to refresh the last 6, 12 or 24 hours or the last 7 or 30 local calendar days including today. Filter the charts by schema. Expand **统计原理与本机缓存** to see the cache location and size or clear the counters.
+
+**保存图片** creates a PNG for the selected range and schema, including schema names and a historical summary. **导出全部 JSON** and the CLI's `--json` include the local cache path, all schema names, hourly counts and up to 365 days of daily totals. Chart filters and `--hours` do not limit the daily history in JSON. Review these details before sharing.
 
 ```bash
 oh-my-rime-cli --stats ~/Library/Rime
@@ -99,11 +101,15 @@ oh-my-rime-cli --stats ~/Library/Rime --enable --schema rime_mint
 oh-my-rime-cli --stats ~/Library/Rime --hours 24 --json
 ```
 
-Replace the example path with your Rime user directory. Repeat `--schema` to select multiple schemas. A report covers 1–24 hours. Append `--pause`, `--resume`, or `--clear` to `--stats <directory>` to pause, resume, or erase counters for all selected schemas. Append `--uninstall` to delete counters, remove the script and undo OMR's patch entries. Redeploy after uninstalling.
+Replace the example path with your Rime user directory. Repeat `--schema` to select multiple schemas. Use `--hours` to select 1–24 hours of detail. Append `--pause`, `--resume`, or `--clear` to `--stats <directory>` to pause, resume, or erase counters for all selected schemas. Append `--uninstall` to delete counters, remove the script and undo OMR's patch entries. Redeploy after uninstalling.
 
-Only explicit installation adds `lua/omr_input_statistics.lua` and changes selected `*.custom.yaml` files. The extension stores numeric minute totals in a sibling directory such as `~/Library/Rime.omr-stats`. It saves no text, Pinyin or keystrokes and sends no data to OMR servers. Exclude that directory from any external sync tool. Old slots expire from reports and are overwritten as typing continues. Clear the counters for immediate removal.
+To upgrade an earlier version, click **升级脚本** or run `oh-my-rime-cli --stats ~/Library/Rime --upgrade`, then redeploy Rime. Upgrades preserve minute counts and the pause setting. The new script starts collecting daily totals after deployment. Older minute counts can fill gaps for up to 24 hours.
 
-Character counts use Unicode code points. The first-choice rate covers eligible single-segment Chinese selections. Pass-through typing, pastes and direct commits such as picking a character from a phrase can bypass the counter. On Windows, if your Rime user directory path contains non-ASCII characters and system UTF-8 support is not enabled, Lua's `io.open` may silently skip writing statistics cache files.
+Only explicit installation adds `lua/omr_input_statistics.lua` and changes selected `*.custom.yaml` files. The extension stores 24 hours of minute counts and up to 365 days of daily totals per schema in a sibling directory such as `~/Library/Rime.omr-stats`. It saves no text, Pinyin or keystrokes and sends no data to OMR servers. Exclude that directory from any external sync tool. Old slots expire from reports and are overwritten as typing continues. Clear the counters for immediate removal.
+
+Hourly reports count a minute once even if multiple schemas were active. When only daily totals remain, the report flags summed activity across schemas. Minutes may overlap and the peak is the highest individual schema peak.
+
+Character counts use Unicode code points. The first-choice rate covers eligible single-segment Chinese selections. Candidate position and source distributions use only samples from the new script. Positions six and above may still be on the first page, depending on page size. Pass-through typing, pastes and direct commits such as picking a character from a phrase can bypass the counter. On Windows, if your Rime user directory path contains non-ASCII characters and system UTF-8 support is not enabled, Lua's `io.open` may silently skip writing statistics cache files.
 
 ## Update the OMR application
 
