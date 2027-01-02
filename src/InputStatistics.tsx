@@ -16,6 +16,7 @@ import {
   Layers,
   LoaderCircle,
   Play,
+  Share2,
   ShieldCheck,
   Sparkles,
   Target,
@@ -23,7 +24,13 @@ import {
   X,
 } from "lucide-react";
 import { DirectoryToolbar, type DirectoryProps } from "./DirectoryToolbar";
-import { renderStatisticsCardPng } from "./input-statistics-card";
+import {
+  CARD_THEMES,
+  renderStatisticsCardPng,
+  type CardPersona,
+  type ShareOptions,
+  type StatisticsCardPayload,
+} from "./input-statistics-card";
 import "./input-statistics.css";
 
 import {
@@ -1055,7 +1062,7 @@ function Dashboard({
                 disabled={disabled}
                 onClick={onExportImage}
               >
-                <ImageDown size={14} /> 保存图片
+                <Share2 size={14} /> 分享
               </button>
             )}
           </div>
@@ -1201,10 +1208,10 @@ function Manage({
             className="ghost-button"
             disabled={disabled}
             onClick={onExportImage}
-            title="生成不含原文和本机路径的统计卡片图片"
+            title="定制并保存趣味统计分享卡片（不含原文与本机路径）"
           >
-            <ImageDown size={14} />
-            保存图片
+            <Share2 size={14} />
+            分享
           </button>
           <button
             className="ghost-button"
@@ -1290,42 +1297,94 @@ function PrincipleCard({
         )}
       </summary>
       <div className="stats-principle-body">
-        <ul>
-          <li>
-            方案中的 Lua 脚本 <code>lua/omr_input_statistics.lua</code> 通过
-            Rime 的 <code>commit_notifier</code> 接收上屏通知。
-            <strong>只有文字上屏时才计数</strong>，不干预候选和按键。关闭 OMR
-            后仍可统计。
-          </li>
-          <li>
-            每个方案维护两个固定大小的循环缓存：
-            <code>stats-&lt;方案&gt;.bin</code>
-            （按分钟保存 24 小时明细）与 <code>daily-&lt;方案&gt;.bin</code>
-            （按天保存最多 365 天汇总与时段分布）。
-            <strong>
-              不记录原文、拼音、按键或单次上屏的精确时间，也不上传数据。
-            </strong>
-          </li>
-          <li>
-            {report.cacheDir ? (
-              <>
-                缓存保存在 Rime 目录旁的 <code>{report.cacheDir}</code>
-                （不进入 OMR 配置备份）。
-              </>
-            ) : (
-              <>
-                缓存保存在 Rime 用户目录旁以 <code>.omr-stats</code>{" "}
-                结尾的文件夹（不进入 OMR 配置备份）。
-              </>
-            )}
-            「保存图片」生成的卡片包含方案名称和汇总数据，不含本机路径。导出的
-            JSON 包含本机缓存路径、全部方案的名称、分时计数和最多 365
-            天的每日汇总，请谨慎分享。
-          </li>
-        </ul>
-        {desktop && (
-          <div className="stats-principle-actions">
-            {!confirmClear ? (
+        <div className="stats-flow-canvas" aria-label="输入统计本地数据流向图">
+          <svg
+            className="stats-flow-svg"
+            viewBox="0 0 840 164"
+            role="img"
+            aria-label="上屏触发 → 本地脱敏计数 → 双环形缓存 → 本机展示分享；固定体积循环覆写，不存原文与按键"
+          >
+            {/* Dashed arrows between nodes */}
+            <g className="flow-arrow-line">
+              <path d="M 188 64 L 222 64" />
+              <path d="M 216 59 L 223 64 L 216 69" className="flow-arrow-head" />
+
+              <path d="M 402 64 L 436 64" />
+              <path d="M 430 59 L 437 64 L 430 69" className="flow-arrow-head" />
+
+              <path d="M 616 64 L 650 64" />
+              <path d="M 644 59 L 651 64 L 644 69" className="flow-arrow-head" />
+
+              {/* Bottom curved privacy / ring loop */}
+              <path d="M 526 102 Q 420 142 314 102" />
+              <path d="M 317 110 L 313 101 L 323 102" className="flow-arrow-head" />
+            </g>
+
+            {/* Node 1: Commit */}
+            <g transform="translate(14, 30)">
+              <rect width="172" height="68" rx="18" className="flow-node-box" />
+              <g transform="translate(20, 22)" className="flow-node-icon">
+                <rect x="2" y="5" width="20" height="14" rx="2.5" />
+                <path d="M 6 9 h 0.01 M 10 9 h 0.01 M 14 9 h 0.01 M 18 9 h 0.01 M 7 14 h 10" />
+              </g>
+              <text x="54" y="31" className="flow-node-title">上屏触发</text>
+              <text x="54" y="50" className="flow-node-sub">commit_notifier</text>
+            </g>
+
+            {/* Node 2: Local Lua count */}
+            <g transform="translate(228, 30)">
+              <rect width="172" height="68" rx="18" className="flow-node-box" />
+              <g transform="translate(20, 22)" className="flow-node-icon">
+                <path d="M 12 2 L 4 5.5 V 11.5 C 4 16.5 7.4 20.6 12 22 C 16.6 20.6 20 16.5 20 11.5 V 5.5 Z" />
+                <path d="M 9 12 L 11 14 L 15.5 9.5" />
+              </g>
+              <text x="54" y="31" className="flow-node-title">脱敏计数</text>
+              <text x="54" y="50" className="flow-node-sub">仅记分类数字</text>
+            </g>
+
+            {/* Node 3: Ring cache */}
+            <g transform="translate(442, 30)">
+              <rect width="172" height="68" rx="18" className="flow-node-box" />
+              <g transform="translate(20, 22)" className="flow-node-icon">
+                <ellipse cx="12" cy="6" rx="8" ry="3" />
+                <path d="M 4 6 V 18 C 4 19.7 7.6 21 12 21 C 16.4 21 20 19.7 20 18 V 6" />
+                <path d="M 4 12 C 4 13.7 7.6 15 12 15 C 16.4 15 20 13.7 20 12" />
+              </g>
+              <text x="54" y="31" className="flow-node-title">双环形缓存</text>
+              <text x="54" y="50" className="flow-node-sub">24h + 365天</text>
+            </g>
+
+            {/* Node 4: Local view & share */}
+            <g transform="translate(656, 30)">
+              <rect width="172" height="68" rx="18" className="flow-node-box" />
+              <g transform="translate(20, 22)" className="flow-node-icon">
+                <path d="M 5 13 L 10 18 L 19 7" />
+              </g>
+              <text x="54" y="31" className="flow-node-title">本机展示</text>
+              <text x="54" y="50" className="flow-node-sub">零上传 · 不进备份</text>
+            </g>
+
+            {/* Bottom caption along the curve */}
+            <text x="420" y="144" textAnchor="middle" className="flow-loop-text">
+              固定体积循环覆写 · 不存原文与按键
+            </text>
+          </svg>
+        </div>
+
+        <div className="stats-principle-footer">
+          <div className="stats-cache-meta">
+            <span className="stats-cache-path">
+              缓存目录：
+              <code>
+                {report.cacheDir || "<Rime 用户目录>.omr-stats"}
+              </code>
+            </span>
+            <span className="stats-cache-note">
+              脚本 <code>lua/omr_input_statistics.lua</code> 关闭 OMR 后仍可统计；「分享」卡片不含路径，导出 JSON 含全部明细与路径。
+            </span>
+          </div>
+          {desktop &&
+            (!confirmClear ? (
               <button
                 type="button"
                 className="ghost-button"
@@ -1360,11 +1419,504 @@ function PrincipleCard({
                   </button>
                 </div>
               </div>
-            )}
-          </div>
-        )}
+            ))}
+        </div>
       </div>
     </details>
+  );
+}
+
+function buildPersona(
+  total: Counts,
+  activeMinutes: number,
+  peakMinuteChars: number,
+  longestStreak: number,
+  periods: [number, number, number, number],
+  streakDays: number,
+  laterPercent: string | null,
+): CardPersona {
+  const firstRate = total.choices > 0 ? (100 * total.first) / total.choices : 0;
+  const avgLen = total.commits > 0 ? total.chars / total.commits : 0;
+  const periodTotal = periods.reduce((s, x) => s + x, 0);
+  const topPeriod = periods.reduce(
+    (best, v, i) => (v > periods[best] ? i : best),
+    0,
+  );
+  const sentenceRate =
+    total.choices > 0 ? (100 * (total.srcSentence ?? 0)) / total.choices : 0;
+
+  // Compute an overall "hand-feel" grade badge
+  let grade = "A 级手感";
+  if (total.chars === 0) {
+    grade = "蓄力中";
+  } else if (
+    (total.choices >= 50 && firstRate >= 98) ||
+    (peakMinuteChars >= 75 && firstRate >= 95) ||
+    total.chars >= 10000
+  ) {
+    grade = "SSS 段位";
+  } else if (
+    (total.choices >= 30 && firstRate >= 95) ||
+    peakMinuteChars >= 60 ||
+    total.chars >= 3000
+  ) {
+    grade = "S+ 级手感";
+  } else if (firstRate >= 90 || peakMinuteChars >= 45 || total.chars >= 1000) {
+    grade = "S 级手感";
+  }
+
+  let badge = "薄荷键盘手";
+  let title = "落指成章 · 自带丝滑节奏";
+  let tagline = "每一次上屏都干净利落";
+
+  if (total.chars === 0) {
+    badge = "蓄势待发";
+    title = "指尖热身中 · 静待高光时刻";
+    tagline = "开始输入后解锁你的专属段位";
+  } else if (total.choices >= 40 && firstRate >= 98) {
+    badge = "盲打宗师";
+    title = "人机合一 · 候选栏形同虚设";
+    tagline = `${firstRate.toFixed(1)}% 首选直出，词库已成肌肉记忆`;
+  } else if (peakMinuteChars >= 70) {
+    badge = "疾风指尖";
+    title = "键盘生风 · 手速追平思绪";
+    tagline = `峰值飙至 ${peakMinuteChars} 字/分，灵感根本按不住`;
+  } else if (total.chars >= 3500) {
+    badge = "文思泉涌";
+    title = "笔走龙蛇 · 高产输出不停歇";
+    tagline = `一口气输出 ${number(total.chars)} 字，键盘见证每一次表达`;
+  } else if (periodTotal > 0 && topPeriod === 0 && periods[0] / periodTotal >= 0.35) {
+    badge = "星夜执笔";
+    title = "万籁俱寂 · 独享高光灵感";
+    tagline = "深夜微光下的最清醒创作时刻";
+  } else if (periodTotal > 0 && topPeriod === 3 && periods[3] / periodTotal >= 0.45) {
+    badge = "夜色文豪";
+    title = "越夜越顺手 · 火力一路拉满";
+    tagline = "晚间稳占输出主场，灵感源源不断";
+  } else if (periodTotal > 0 && topPeriod === 1 && periods[1] / periodTotal >= 0.45) {
+    badge = "晨光行者";
+    title = "晨起思路如泉 · 字字精准";
+    tagline = "上午高效输出，开局即是巅峰";
+  } else if (avgLen >= 2.6 || sentenceRate >= 35) {
+    badge = "整句大师";
+    title = "行云流水 · 整句一气呵成";
+    tagline = `均长 ${avgLen.toFixed(1)} 字/次，长句上屏丝滑不断档`;
+  } else if (streakDays >= 7) {
+    badge = "连击王者";
+    title = `日更不辍 · 连续高能 ${streakDays} 天`;
+    tagline = "长期主义的胜利，手感稳如磐石";
+  }
+
+  const funFacts: string[] = [];
+  if (total.chars >= 1000) {
+    funFacts.push(`≈ 写完 ${(total.chars / 1000).toFixed(1)} 篇千字长文`);
+  } else if (total.chars >= 300) {
+    funFacts.push(`≈ 敲满 ${(total.chars / 400).toFixed(1)} 页实体书`);
+  } else if (total.chars > 0) {
+    funFacts.push(`≈ 写下 ${Math.max(1, Math.round(total.chars / 35))} 条灵光动态`);
+  }
+  if (laterPercent !== null && Number(laterPercent) <= 2 && total.choices >= 20) {
+    const firstPage = (100 - Number(laterPercent)).toFixed(1);
+    funFacts.push(`几乎零翻页 · ${firstPage}% 首页直达`);
+  } else if (total.choices >= 10) {
+    funFacts.push(`每 100 词 ${Math.round(firstRate)} 次一击首选`);
+  }
+  if (longestStreak >= 5) {
+    funFacts.push(`一口气高能专注 ${longestStreak} 分钟`);
+  } else if ((total.maxLen ?? 0) >= 8) {
+    funFacts.push(`单次最高整句直出 ${total.maxLen} 字`);
+  } else if (activeMinutes > 0 && peakMinuteChars > 0) {
+    funFacts.push(`巅峰手速 ${peakMinuteChars} 字/分`);
+  }
+
+  return { badge, grade, title, tagline, funFacts };
+}
+
+function buildCardPayload(
+  report: Report,
+  range: RangeKey,
+  filter: string,
+  opts: ShareOptions,
+): StatisticsCardPayload {
+  const {
+    enabled,
+    selected,
+    history,
+    todayIdx,
+    rangeTitle: title,
+    rangeSubtitle: subtitle,
+    total,
+    activeMinutes,
+    peakMinuteChars,
+    longestStreak,
+    plotItems,
+    chartTitle,
+    periods,
+    activityBySchema,
+  } = statisticsRange(report, range, filter);
+
+  const { samples: rankSamples, laterPercent } = choiceRanks(total);
+  const srcTotal =
+    (total.srcPhrase ?? 0) + (total.srcUser ?? 0) + (total.srcSentence ?? 0);
+  const hasRank = rankSamples > 0;
+  const hasSource = srcTotal > 0;
+  const avgSpeed =
+    activeMinutes > 0 ? Math.round(total.chars / activeMinutes) : 0;
+
+  const periodNames = ["凌晨", "上午", "下午", "晚上"];
+  const periodTags = ["凌晨灵感党", "晨光效率派", "午后主力军", "夜色文豪"];
+  const periodTotal = periods.reduce((s, x) => s + x, 0);
+  const topPeriodIdx = periods.reduce(
+    (best, v, i) => (v > periods[best] ? i : best),
+    0,
+  );
+  const firstPagePct =
+    laterPercent !== null ? (100 - Number(laterPercent)).toFixed(1) : null;
+
+  // Build 52-week square heatmap when requested
+  let heatmap: StatisticsCardPayload["heatmap"];
+  if (opts.showHeatmap && report.history) {
+    const cols = 52;
+    const todayDow = new Date(todayIdx * 86400000).getUTCDay();
+    const endIdx = todayIdx + (6 - todayDow);
+    const startIdx = endIdx - cols * 7 + 1;
+    const dayMap = new Map<number, number>();
+    for (const d of history.days) dayMap.set(d.dayIndex, d.total.chars);
+    const nonZero = history.days
+      .map((d) => d.total.chars)
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    const q = (p: number) =>
+      nonZero.length
+        ? nonZero[Math.min(nonZero.length - 1, Math.floor(nonZero.length * p))]
+        : 0;
+    const t1 = Math.max(1, q(0.25));
+    const t2 = Math.max(t1 + 1, q(0.55));
+    const t3 = Math.max(t2 + 1, q(0.82));
+    const cells = Array.from({ length: cols * 7 }, (_, i) => {
+      const col = Math.floor(i / 7);
+      const row = i % 7;
+      const dayIdx = startIdx + col * 7 + row;
+      if (dayIdx > todayIdx) return { level: -1 };
+      const c = dayMap.get(dayIdx) ?? 0;
+      const level =
+        c <= 0 ? 0 : c <= t1 ? 1 : c <= t2 ? 2 : c <= t3 ? 3 : 4;
+      return { level };
+    });
+    heatmap = { cols, cells };
+  }
+
+  let insights: StatisticsCardPayload["insights"];
+  if (opts.showInsights) {
+    const rankSummary =
+      total.choices > 0
+        ? hasRank
+          ? `一击首选 ${((100 * total.first) / total.choices).toFixed(1)}% · 首页直达 ${firstPagePct ?? "100.0"}%`
+          : `单段中文一击首选 ${((100 * total.first) / total.choices).toFixed(1)}%（${number(total.first)} / ${number(total.choices)}）`
+        : "暂无单段中文选词样本";
+    const sourceSummary =
+      hasSource && srcTotal > 0
+        ? `系统词库 ${((100 * (total.srcPhrase ?? 0)) / srcTotal).toFixed(0)}% · 自养词库 ${((100 * (total.srcUser ?? 0)) / srcTotal).toFixed(0)}% · 智能整句 ${((100 * (total.srcSentence ?? 0)) / srcTotal).toFixed(0)}%`
+        : `单次均长 ${total.commits > 0 ? (total.chars / total.commits).toFixed(2) : "0"} 字${(total.maxLen ?? 0) > 0 ? ` · 最长整句 ${total.maxLen} 字` : ""}`;
+    insights = {
+      rankSummary,
+      sourceSummary,
+      periodTag: periodTotal > 0 ? periodTags[topPeriodIdx] : "暂无记录",
+      periods: periods.map((v, i) => ({
+        label: periodNames[i],
+        pct: periodTotal > 0 ? (100 * v) / periodTotal : 0,
+      })),
+    };
+  }
+
+  const heroTitle =
+    total.chars > 0
+      ? total.choices > 0
+        ? `输出 ${number(total.chars)} 字 · ${((100 * total.first) / total.choices).toFixed(1)}% 一击即中`
+        : `累计输出 ${number(total.chars)} 字 · 稳健发挥`
+      : `${title} · 等待灵感爆发`;
+
+  return {
+    theme: opts.theme,
+    eyebrow: `OH MY RIME · ${title}输入战绩`,
+    title: heroTitle,
+    subtitle,
+    schemaLabel: selected
+      ? selected.name
+      : enabled.map((s) => s.name).join(" / ") || "全部方案",
+    showSchema: opts.showSchema,
+    persona: opts.showPersona
+      ? buildPersona(
+          total,
+          activeMinutes,
+          peakMinuteChars,
+          longestStreak,
+          periods,
+          history.streakDays,
+          laterPercent,
+        )
+      : undefined,
+    kpis: opts.showKpis
+      ? [
+          {
+            label: "累计输出",
+            value: number(total.chars),
+            sub:
+              total.chars > 0
+                ? `汉字占比 ${((100 * total.han) / total.chars).toFixed(0)}%`
+                : "暂无记录",
+          },
+          {
+            label: "敲击上屏",
+            value: number(total.commits),
+            sub:
+              total.commits > 0
+                ? `均 ${(total.chars / total.commits).toFixed(2)} 字/次${(total.maxLen ?? 0) > 0 ? ` · 最长 ${total.maxLen} 字` : ""}`
+                : "—",
+          },
+          {
+            label: "一击首选",
+            value: total.choices
+              ? `${((100 * total.first) / total.choices).toFixed(1)}%`
+              : "—",
+            sub:
+              firstPagePct !== null
+                ? `首页直达 ${firstPagePct}%`
+                : total.choices > 0
+                  ? `${number(total.first)} / ${number(total.choices)}`
+                  : "暂无样本",
+          },
+          {
+            label: activityBySchema ? "专注敲击（含方案合计）" : "专注敲击",
+            value:
+              total.chars && !activeMinutes
+                ? "—"
+                : formatDuration(activeMinutes),
+            sub:
+              avgSpeed > 0
+                ? `均 ${avgSpeed} · 峰 ${peakMinuteChars} 字/分`
+                : "按活跃分钟计",
+          },
+        ]
+      : undefined,
+    bars: opts.showTrend
+      ? plotItems.map((item) => ({
+          label: item.axisLabel,
+          value: item.counts.chars,
+        }))
+      : undefined,
+    chartTitle,
+    segments: opts.showComposition
+      ? buildComposition(total).map((s) => ({
+          label: s.label,
+          value: s.value,
+          color: s.hex,
+        }))
+      : undefined,
+    insights,
+    heatmap,
+    footerLeft:
+      opts.showMilestones && report.history
+        ? `连续高能 ${history.streakDays} 天 · 累计打卡 ${history.totalDaysActive} 天 · 近一年挥毫 ${compactAxis(history.allTimeChars)} 字`
+        : "仅本机聚合统计 · 不含原文与路径",
+    footerRight: "Powered by Oh My Rime · mintimate.cc",
+  };
+}
+
+function ShareDialog({
+  report,
+  range,
+  filter,
+  saving,
+  onClose,
+  onSave,
+}: {
+  report: Report;
+  range: RangeKey;
+  filter: string;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (blob: Blob) => void;
+}) {
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  const [opts, setOpts] = useState<ShareOptions>({
+    theme: isDark ? "mint_dark_blue" : "mint_light_blue",
+    showPersona: true,
+    showKpis: true,
+    showTrend: true,
+    showComposition: true,
+    showInsights: true,
+    showHeatmap: Boolean(report.history),
+    showSchema: true,
+    showMilestones: Boolean(report.history),
+  });
+  const [previewUrl, setPreviewUrl] = useState<string>("");
+  const [latestBlob, setLatestBlob] = useState<Blob | null>(null);
+  const [rendering, setRendering] = useState(true);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let url = "";
+    setRendering(true);
+    const payload = buildCardPayload(report, range, filter, opts);
+    void renderStatisticsCardPng(payload)
+      .then((blob) => {
+        if (cancelled) return;
+        url = URL.createObjectURL(blob);
+        setLatestBlob(blob);
+        setPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return url;
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setRendering(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [report, range, filter, opts]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const toggles: {
+    key: keyof Omit<ShareOptions, "theme">;
+    label: string;
+    hidden?: boolean;
+  }[] = [
+    { key: "showPersona", label: "趣味称号与换算" },
+    { key: "showKpis", label: "核心数据指标" },
+    { key: "showTrend", label: "趋势分布柱状图" },
+    { key: "showComposition", label: "字符构成占比" },
+    { key: "showInsights", label: "选词效率与时段画像" },
+    { key: "showHeatmap", label: "近一年输入热力图", hidden: !report.history },
+    { key: "showSchema", label: "显示方案名称" },
+    { key: "showMilestones", label: "底部长期里程碑", hidden: !report.history },
+  ];
+
+  const anySelected = toggles.some((t) => !t.hidden && opts[t.key]);
+
+  return (
+    <div
+      className="stats-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="分享输入统计卡片"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="stats-modal">
+        <div className="stats-modal-header">
+          <div>
+            <h3>
+              <Share2 size={16} />
+              定制分享卡片
+            </h3>
+            <p>勾选想要展示的模块，生成的图片不含原文和本机路径。</p>
+          </div>
+          <button
+            type="button"
+            className="ghost-button stats-modal-close"
+            aria-label="关闭"
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="stats-modal-body">
+          <div className="stats-share-preview">
+            {previewUrl ? (
+              <img src={previewUrl} alt="输入统计分享卡片预览" />
+            ) : (
+              <div className="stats-share-loading">
+                <LoaderCircle size={20} className="spin" />
+                正在生成预览…
+              </div>
+            )}
+          </div>
+
+          <div className="stats-share-controls">
+            <div className="stats-share-group">
+              <h4>卡片风格</h4>
+              <div className="stats-theme-grid">
+                {CARD_THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={opts.theme === t.id}
+                    onClick={() => setOpts((o) => ({ ...o, theme: t.id }))}
+                  >
+                    <i style={{ background: t.swatch }} />
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="stats-share-group">
+              <h4>包含内容</h4>
+              <div className="stats-share-checks">
+                {toggles
+                  .filter((t) => !t.hidden)
+                  .map((t) => (
+                    <label key={t.key}>
+                      <input
+                        type="checkbox"
+                        checked={opts[t.key]}
+                        onChange={(e) =>
+                          setOpts((o) => ({ ...o, [t.key]: e.target.checked }))
+                        }
+                      />
+                      <span>{t.label}</span>
+                    </label>
+                  ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="stats-modal-footer">
+          <span className="stats-modal-tip">
+            {!anySelected
+              ? "至少保留标题与时间范围，可勾选更多模块让卡片更丰富"
+              : "高分辨率 2× PNG，适合直接分享到社区或朋友圈"}
+          </span>
+          <div className="stats-buttons">
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={saving}
+              onClick={onClose}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="check-rescan"
+              disabled={saving || rendering || !latestBlob}
+              onClick={() => latestBlob && onSave(latestBlob)}
+            >
+              <ImageDown size={15} />
+              {saving ? "正在保存…" : "保存 PNG 图片"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1417,6 +1969,7 @@ export function InputStatistics({
   const [hours, setHours] = useState<number>(24);
   const [filter, setFilter] = useState("");
   const [revision, setRevision] = useState(0);
+  const [shareOpen, setShareOpen] = useState(false);
 
   useEffect(() => {
     if (busy || !path.trim()) return;
@@ -1503,107 +2056,20 @@ export function InputStatistics({
     }
   }
 
-  async function exportCardImage() {
-    if (!report) return;
+  async function saveShareBlob(png: Blob) {
     setLoading(true);
     setError("");
     setMessage("");
     try {
-      const {
-        enabled,
-        selected,
-        history,
-        rangeTitle: title,
-        rangeSubtitle: subtitle,
-        total,
-        activeMinutes,
-        peakMinuteChars,
-        longestStreak,
-        plotItems,
-        activityBySchema,
-      } = statisticsRange(report, range, filter);
-      const bars = plotItems.map((item) => ({
-        label: item.axisLabel,
-        value: item.counts.chars,
-      }));
-      const { laterPercent } = choiceRanks(total);
-      const avgSpeed =
-        activeMinutes > 0 ? Math.round(total.chars / activeMinutes) : 0;
-      const dark =
-        document.documentElement.getAttribute("data-theme") === "dark";
-      const png = await renderStatisticsCardPng({
-        title,
-        subtitle,
-        schemaLabel: selected
-          ? selected.name
-          : enabled.map((s) => s.name).join(" / ") || "全部方案",
-        insight: buildInsight(
-          title,
-          total,
-          activeMinutes,
-          peakMinuteChars,
-          longestStreak,
-        ),
-        kpis: [
-          {
-            label: "上屏字符",
-            value: number(total.chars),
-            sub:
-              total.chars > 0
-                ? `汉字 ${((100 * total.han) / total.chars).toFixed(0)}%`
-                : "暂无记录",
-          },
-          {
-            label: "上屏次数",
-            value: number(total.commits),
-            sub:
-              total.commits > 0
-                ? `均 ${(total.chars / total.commits).toFixed(2)} 字/次`
-                : "—",
-          },
-          {
-            label: "首选率",
-            value: total.choices
-              ? `${((100 * total.first) / total.choices).toFixed(1)}%`
-              : "—",
-            sub:
-              laterPercent !== null
-                ? `第 6 位及以后占 ${laterPercent}%`
-                : total.choices > 0
-                  ? `${number(total.first)} / ${number(total.choices)}`
-                  : "暂无样本",
-          },
-          {
-            label: activityBySchema ? "活跃时长（含方案合计）" : "活跃时长",
-            value:
-              total.chars && !activeMinutes
-                ? "—"
-                : formatDuration(activeMinutes),
-            sub:
-              avgSpeed > 0
-                ? `均 ${avgSpeed} · 峰 ${peakMinuteChars} 字/分`
-                : "按活跃分钟计",
-          },
-        ],
-        segments: buildComposition(total).map((s) => ({
-          label: s.label,
-          value: s.value,
-          color: s.hex,
-        })),
-        bars,
-        footerLeft: report.history
-          ? `连续活跃 ${history.streakDays} 天 · 近 365 天累计 ${compactAxis(history.allTimeChars)} 字`
-          : "",
-        footerRight: "Oh My Rime · mintimate.cc",
-        dark,
-      });
-
       if (desktop) {
         const saved = await invoke<string | null>(
           "export_input_statistics_image",
           await png.arrayBuffer(),
         );
-        if (saved) setMessage(`统计卡片已保存至 ${saved}`);
+        if (saved) {
+          setMessage(`统计卡片已保存至 ${saved}`);
+          setShareOpen(false);
+        }
       } else {
         const url = URL.createObjectURL(png);
         const a = document.createElement("a");
@@ -1612,6 +2078,7 @@ export function InputStatistics({
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         setMessage("统计卡片已下载。");
+        setShareOpen(false);
       }
     } catch (e) {
       setError(String(e));
@@ -1688,13 +2155,13 @@ export function InputStatistics({
                 report={report}
                 run={run}
                 onExport={exportReport}
-                onExportImage={exportCardImage}
+                onExportImage={() => setShareOpen(true)}
                 disabled={loading}
               />
             )}
             <Dashboard
               report={report}
-              onExportImage={exportCardImage}
+              onExportImage={() => setShareOpen(true)}
               range={range}
               onRangeChange={handleRangeChange}
               filter={filter}
@@ -1708,6 +2175,16 @@ export function InputStatistics({
               disabled={loading}
               onClear={() => run("clear")}
             />
+            {shareOpen && (
+              <ShareDialog
+                report={report}
+                range={range}
+                filter={filter}
+                saving={loading}
+                onClose={() => setShareOpen(false)}
+                onSave={saveShareBlob}
+              />
+            )}
           </>
         ))
       )}
