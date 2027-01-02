@@ -92,7 +92,7 @@ Open **输入统计** or choose CLI option `7`. Select the deployed schemas to c
 
 On the desktop, click **刷新报告** to refresh the last 6, 12 or 24 hours or the last 7 or 30 local calendar days including today. Filter the charts by schema. Expand **统计原理与本机缓存** to see the cache location and size or clear the counters.
 
-**保存图片** creates a PNG for the selected range and schema, including schema names and a historical summary. **导出全部 JSON** and the CLI's `--json` include the local cache path, all schema names, hourly counts and up to 365 days of daily totals. Chart filters and `--hours` do not limit the daily history in JSON. Review these details before sharing.
+Click **分享** to preview the selected range and schema, choose a theme and select the sections to include. Schema names, the annual heatmap and historical milestones are shown by default. Uncheck any of these before clicking **保存 PNG 图片** to save a local copy. **导出全部 JSON** and the CLI's `--json` include the local cache path, all schema names, hourly counts and up to 365 days of daily totals. Chart filters and `--hours` do not limit the daily history in JSON. Review these details before sharing.
 
 ```bash
 oh-my-rime-cli --stats ~/Library/Rime
