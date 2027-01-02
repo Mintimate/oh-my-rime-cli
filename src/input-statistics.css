@@ -915,18 +915,26 @@
 }
 
 /* Share customization modal */
-.stats-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
+.stats-share-dialog {
+  width: min(960px, calc(100vw - 40px));
+  max-width: none;
+  max-height: none;
+  background: transparent;
+  padding: 0;
+  border: none;
+  overflow: visible;
+}
+.stats-share-dialog::backdrop {
   background: rgba(15, 23, 38, 0.52);
   backdrop-filter: blur(4px);
-  display: grid;
-  place-items: center;
-  padding: 20px;
+}
+.stats-share-dialog [role="alert"] {
+  color: var(--stats-error);
+  font-size: 12px;
+  flex: 1;
+  min-width: 0;
 }
 .stats-modal {
-  width: min(960px, 100%);
   max-height: min(88vh, 760px);
   background: var(--panel-bg, #ffffff);
   color: var(--stats-text);
@@ -970,6 +978,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(240px, 0.85fr);
+  grid-template-rows: minmax(0, 1fr);
   overflow: auto;
 }
 .stats-share-preview {
@@ -981,22 +990,21 @@
   border-right: 1px solid var(--check-line);
   min-height: 280px;
 }
-.stats-share-preview img {
-  width: 100%;
-  height: auto;
-  max-height: 520px;
+.stats-share-preview canvas {
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
   object-fit: contain;
   border-radius: 12px;
   box-shadow: 0 10px 28px rgba(15, 23, 38, 0.14);
 }
-.stats-share-loading {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--check-muted);
-}
 .stats-share-controls {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -1115,9 +1123,31 @@
   }
 }
 
+@media (max-height: 735px) {
+  .stats-share-controls {
+    gap: 10px;
+    padding: 12px 16px;
+  }
+  .stats-share-group,
+  .stats-theme-grid,
+  .stats-share-checks {
+    gap: 5px;
+  }
+  .stats-theme-grid button {
+    padding-block: 5px;
+  }
+  .stats-share-checks label {
+    padding-block: 3px;
+  }
+}
+
 @media (max-width: 740px) {
   .stats-modal-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .stats-share-controls {
+    overflow: visible;
   }
   .stats-share-preview {
     border-right: 0;

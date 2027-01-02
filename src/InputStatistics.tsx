@@ -1,5 +1,12 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { memo, useEffect, useMemo, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertCircle,
   ArrowUpCircle,
@@ -26,7 +33,8 @@ import {
 import { DirectoryToolbar, type DirectoryProps } from "./DirectoryToolbar";
 import {
   CARD_THEMES,
-  renderStatisticsCardPng,
+  drawStatisticsCard,
+  encodeStatisticsCard,
   type CardPersona,
   type ShareOptions,
   type StatisticsCardPayload,
@@ -968,7 +976,7 @@ function Dashboard({
   onRangeChange: (r: RangeKey) => void;
   filter: string;
   onFilterChange: (id: string) => void;
-  onExportImage: () => void;
+  onExportImage: React.MouseEventHandler<HTMLButtonElement>;
   desktop: boolean;
   disabled: boolean;
 }) {
@@ -1168,7 +1176,7 @@ function Manage({
   report: Report;
   run: Run;
   onExport: () => void;
-  onExportImage: () => void;
+  onExportImage: React.MouseEventHandler<HTMLButtonElement>;
   disabled: boolean;
 }) {
   const [confirm, setConfirm] = useState<"clear" | "uninstall" | null>(null);
@@ -1307,17 +1315,29 @@ function PrincipleCard({
             {/* Dashed arrows between nodes */}
             <g className="flow-arrow-line">
               <path d="M 188 64 L 222 64" />
-              <path d="M 216 59 L 223 64 L 216 69" className="flow-arrow-head" />
+              <path
+                d="M 216 59 L 223 64 L 216 69"
+                className="flow-arrow-head"
+              />
 
               <path d="M 402 64 L 436 64" />
-              <path d="M 430 59 L 437 64 L 430 69" className="flow-arrow-head" />
+              <path
+                d="M 430 59 L 437 64 L 430 69"
+                className="flow-arrow-head"
+              />
 
               <path d="M 616 64 L 650 64" />
-              <path d="M 644 59 L 651 64 L 644 69" className="flow-arrow-head" />
+              <path
+                d="M 644 59 L 651 64 L 644 69"
+                className="flow-arrow-head"
+              />
 
               {/* Bottom curved privacy / ring loop */}
               <path d="M 526 102 Q 420 142 314 102" />
-              <path d="M 317 110 L 313 101 L 323 102" className="flow-arrow-head" />
+              <path
+                d="M 317 110 L 313 101 L 323 102"
+                className="flow-arrow-head"
+              />
             </g>
 
             {/* Node 1: Commit */}
@@ -1327,8 +1347,12 @@ function PrincipleCard({
                 <rect x="2" y="5" width="20" height="14" rx="2.5" />
                 <path d="M 6 9 h 0.01 M 10 9 h 0.01 M 14 9 h 0.01 M 18 9 h 0.01 M 7 14 h 10" />
               </g>
-              <text x="54" y="31" className="flow-node-title">上屏触发</text>
-              <text x="54" y="50" className="flow-node-sub">commit_notifier</text>
+              <text x="54" y="31" className="flow-node-title">
+                上屏触发
+              </text>
+              <text x="54" y="50" className="flow-node-sub">
+                commit_notifier
+              </text>
             </g>
 
             {/* Node 2: Local Lua count */}
@@ -1338,8 +1362,12 @@ function PrincipleCard({
                 <path d="M 12 2 L 4 5.5 V 11.5 C 4 16.5 7.4 20.6 12 22 C 16.6 20.6 20 16.5 20 11.5 V 5.5 Z" />
                 <path d="M 9 12 L 11 14 L 15.5 9.5" />
               </g>
-              <text x="54" y="31" className="flow-node-title">脱敏计数</text>
-              <text x="54" y="50" className="flow-node-sub">仅记分类数字</text>
+              <text x="54" y="31" className="flow-node-title">
+                脱敏计数
+              </text>
+              <text x="54" y="50" className="flow-node-sub">
+                仅记分类数字
+              </text>
             </g>
 
             {/* Node 3: Ring cache */}
@@ -1350,8 +1378,12 @@ function PrincipleCard({
                 <path d="M 4 6 V 18 C 4 19.7 7.6 21 12 21 C 16.4 21 20 19.7 20 18 V 6" />
                 <path d="M 4 12 C 4 13.7 7.6 15 12 15 C 16.4 15 20 13.7 20 12" />
               </g>
-              <text x="54" y="31" className="flow-node-title">双环形缓存</text>
-              <text x="54" y="50" className="flow-node-sub">24h + 365天</text>
+              <text x="54" y="31" className="flow-node-title">
+                双环形缓存
+              </text>
+              <text x="54" y="50" className="flow-node-sub">
+                24h + 365天
+              </text>
             </g>
 
             {/* Node 4: Local view & share */}
@@ -1360,12 +1392,21 @@ function PrincipleCard({
               <g transform="translate(20, 22)" className="flow-node-icon">
                 <path d="M 5 13 L 10 18 L 19 7" />
               </g>
-              <text x="54" y="31" className="flow-node-title">本机展示</text>
-              <text x="54" y="50" className="flow-node-sub">零上传 · 不进备份</text>
+              <text x="54" y="31" className="flow-node-title">
+                本机展示
+              </text>
+              <text x="54" y="50" className="flow-node-sub">
+                零上传 · 不进备份
+              </text>
             </g>
 
             {/* Bottom caption along the curve */}
-            <text x="420" y="144" textAnchor="middle" className="flow-loop-text">
+            <text
+              x="420"
+              y="144"
+              textAnchor="middle"
+              className="flow-loop-text"
+            >
               固定体积循环覆写 · 不存原文与按键
             </text>
           </svg>
@@ -1375,12 +1416,11 @@ function PrincipleCard({
           <div className="stats-cache-meta">
             <span className="stats-cache-path">
               缓存目录：
-              <code>
-                {report.cacheDir || "<Rime 用户目录>.omr-stats"}
-              </code>
+              <code>{report.cacheDir || "<Rime 用户目录>.omr-stats"}</code>
             </span>
             <span className="stats-cache-note">
-              脚本 <code>lua/omr_input_statistics.lua</code> 关闭 OMR 后仍可统计；「分享」卡片不含路径，导出 JSON 含全部明细与路径。
+              脚本 <code>lua/omr_input_statistics.lua</code> 关闭 OMR
+              后仍可统计；「分享」卡片不含路径，导出 JSON 含全部明细与路径。
             </span>
           </div>
           {desktop &&
@@ -1485,15 +1525,27 @@ function buildPersona(
     badge = "文思泉涌";
     title = "笔走龙蛇 · 高产输出不停歇";
     tagline = `一口气输出 ${number(total.chars)} 字，键盘见证每一次表达`;
-  } else if (periodTotal > 0 && topPeriod === 0 && periods[0] / periodTotal >= 0.35) {
+  } else if (
+    periodTotal > 0 &&
+    topPeriod === 0 &&
+    periods[0] / periodTotal >= 0.35
+  ) {
     badge = "星夜执笔";
     title = "万籁俱寂 · 独享高光灵感";
     tagline = "深夜微光下的最清醒创作时刻";
-  } else if (periodTotal > 0 && topPeriod === 3 && periods[3] / periodTotal >= 0.45) {
+  } else if (
+    periodTotal > 0 &&
+    topPeriod === 3 &&
+    periods[3] / periodTotal >= 0.45
+  ) {
     badge = "夜色文豪";
     title = "越夜越顺手 · 火力一路拉满";
     tagline = "晚间稳占输出主场，灵感源源不断";
-  } else if (periodTotal > 0 && topPeriod === 1 && periods[1] / periodTotal >= 0.45) {
+  } else if (
+    periodTotal > 0 &&
+    topPeriod === 1 &&
+    periods[1] / periodTotal >= 0.45
+  ) {
     badge = "晨光行者";
     title = "晨起思路如泉 · 字字精准";
     tagline = "上午高效输出，开局即是巅峰";
@@ -1513,9 +1565,15 @@ function buildPersona(
   } else if (total.chars >= 300) {
     funFacts.push(`≈ 敲满 ${(total.chars / 400).toFixed(1)} 页实体书`);
   } else if (total.chars > 0) {
-    funFacts.push(`≈ 写下 ${Math.max(1, Math.round(total.chars / 35))} 条灵光动态`);
+    funFacts.push(
+      `≈ 写下 ${Math.max(1, Math.round(total.chars / 35))} 条灵光动态`,
+    );
   }
-  if (laterPercent !== null && Number(laterPercent) <= 2 && total.choices >= 20) {
+  if (
+    laterPercent !== null &&
+    Number(laterPercent) <= 2 &&
+    total.choices >= 20
+  ) {
     const firstPage = (100 - Number(laterPercent)).toFixed(1);
     funFacts.push(`几乎零翻页 · ${firstPage}% 首页直达`);
   } else if (total.choices >= 10) {
@@ -1599,8 +1657,7 @@ function buildCardPayload(
       const dayIdx = startIdx + col * 7 + row;
       if (dayIdx > todayIdx) return { level: -1 };
       const c = dayMap.get(dayIdx) ?? 0;
-      const level =
-        c <= 0 ? 0 : c <= t1 ? 1 : c <= t2 ? 2 : c <= t3 ? 3 : 4;
+      const level = c <= 0 ? 0 : c <= t1 ? 1 : c <= t2 ? 2 : c <= t3 ? 3 : 4;
       return { level };
     });
     heatmap = { cols, cells };
@@ -1727,16 +1784,14 @@ function ShareDialog({
   report,
   range,
   filter,
-  saving,
   onClose,
   onSave,
 }: {
   report: Report;
   range: RangeKey;
   filter: string;
-  saving: boolean;
   onClose: () => void;
-  onSave: (blob: Blob) => void;
+  onSave: (blob: Blob) => Promise<void>;
 }) {
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
   const [opts, setOpts] = useState<ShareOptions>({
@@ -1750,46 +1805,44 @@ function ShareDialog({
     showSchema: true,
     showMilestones: Boolean(report.history),
   });
-  const [previewUrl, setPreviewUrl] = useState<string>("");
-  const [latestBlob, setLatestBlob] = useState<Blob | null>(null);
-  const [rendering, setRendering] = useState(true);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [saving, setSaving] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+  const [saveError, setSaveError] = useState("");
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let url = "";
-    setRendering(true);
-    const payload = buildCardPayload(report, range, filter, opts);
-    void renderStatisticsCardPng(payload)
-      .then((blob) => {
-        if (cancelled) return;
-        url = URL.createObjectURL(blob);
-        setLatestBlob(blob);
-        setPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return url;
-        });
-      })
-      .finally(() => {
-        if (!cancelled) setRendering(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+  useLayoutEffect(() => {
+    setSaveError("");
+    try {
+      drawStatisticsCard(
+        canvas.current!,
+        buildCardPayload(report, range, filter, opts),
+      );
+      setPreviewError("");
+    } catch (e) {
+      // Never display or save a previous selection after a failed redraw.
+      setPreviewError(`无法生成预览，请调整选项后重试。${String(e)}`);
+    }
   }, [report, range, filter, opts]);
 
-  useEffect(() => {
-    return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    };
-  }, [previewUrl]);
+  async function save() {
+    if (saving || previewError || !canvas.current) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await onSave(await encodeStatisticsCard(canvas.current));
+    } catch (e) {
+      setSaveError(`保存图片失败，请重试。${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const toggles: {
     key: keyof Omit<ShareOptions, "theme">;
@@ -1809,13 +1862,16 @@ function ShareDialog({
   const anySelected = toggles.some((t) => !t.hidden && opts[t.key]);
 
   return (
-    <div
-      className="stats-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialog}
+      className="stats-share-dialog"
       aria-label="分享输入统计卡片"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!saving) onClose();
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!saving && e.target === e.currentTarget) onClose();
       }}
     >
       <div className="stats-modal">
@@ -1831,6 +1887,7 @@ function ShareDialog({
             type="button"
             className="ghost-button stats-modal-close"
             aria-label="关闭"
+            disabled={saving}
             onClick={onClose}
           >
             <X size={16} />
@@ -1839,17 +1896,20 @@ function ShareDialog({
 
         <div className="stats-modal-body">
           <div className="stats-share-preview">
-            {previewUrl ? (
-              <img src={previewUrl} alt="输入统计分享卡片预览" />
-            ) : (
-              <div className="stats-share-loading">
-                <LoaderCircle size={20} className="spin" />
-                正在生成预览…
-              </div>
-            )}
+            <canvas
+              ref={canvas}
+              role="img"
+              aria-label="输入统计分享卡片预览"
+              hidden={!!previewError}
+            />
+            {previewError && <span role="alert">{previewError}</span>}
           </div>
 
-          <div className="stats-share-controls">
+          <fieldset
+            className="stats-share-controls"
+            disabled={saving}
+            aria-label="卡片选项"
+          >
             <div className="stats-share-group">
               <h4>卡片风格</h4>
               <div className="stats-theme-grid">
@@ -1858,7 +1918,10 @@ function ShareDialog({
                     key={t.id}
                     type="button"
                     aria-pressed={opts.theme === t.id}
-                    onClick={() => setOpts((o) => ({ ...o, theme: t.id }))}
+                    onClick={() => {
+                      if (opts.theme !== t.id)
+                        setOpts({ ...opts, theme: t.id });
+                    }}
                   >
                     <i style={{ background: t.swatch }} />
                     {t.label}
@@ -1878,7 +1941,7 @@ function ShareDialog({
                         type="checkbox"
                         checked={opts[t.key]}
                         onChange={(e) =>
-                          setOpts((o) => ({ ...o, [t.key]: e.target.checked }))
+                          setOpts({ ...opts, [t.key]: e.currentTarget.checked })
                         }
                       />
                       <span>{t.label}</span>
@@ -1886,15 +1949,19 @@ function ShareDialog({
                   ))}
               </div>
             </div>
-          </div>
+          </fieldset>
         </div>
 
         <div className="stats-modal-footer">
-          <span className="stats-modal-tip">
-            {!anySelected
-              ? "至少保留标题与时间范围，可勾选更多模块让卡片更丰富"
-              : "高分辨率 2× PNG，适合直接分享到社区或朋友圈"}
-          </span>
+          {saveError ? (
+            <span role="alert">{saveError}</span>
+          ) : (
+            <span className="stats-modal-tip">
+              {!anySelected
+                ? "至少保留标题与时间范围，可勾选更多模块让卡片更丰富"
+                : "高分辨率 2× PNG，适合直接分享到社区或朋友圈"}
+            </span>
+          )}
           <div className="stats-buttons">
             <button
               type="button"
@@ -1907,8 +1974,8 @@ function ShareDialog({
             <button
               type="button"
               className="check-rescan"
-              disabled={saving || rendering || !latestBlob}
-              onClick={() => latestBlob && onSave(latestBlob)}
+              disabled={saving || !!previewError}
+              onClick={save}
             >
               <ImageDown size={15} />
               {saving ? "正在保存…" : "保存 PNG 图片"}
@@ -1916,7 +1983,7 @@ function ShareDialog({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -2056,34 +2123,33 @@ export function InputStatistics({
     }
   }
 
+  function openShareDialog(event: React.MouseEvent<HTMLButtonElement>) {
+    // WebKit does not focus buttons on click. Give the modal a return target.
+    event.currentTarget.focus({ preventScroll: true });
+    setShareOpen(true);
+  }
+
   async function saveShareBlob(png: Blob) {
-    setLoading(true);
     setError("");
     setMessage("");
-    try {
-      if (desktop) {
-        const saved = await invoke<string | null>(
-          "export_input_statistics_image",
-          await png.arrayBuffer(),
-        );
-        if (saved) {
-          setMessage(`统计卡片已保存至 ${saved}`);
-          setShareOpen(false);
-        }
-      } else {
-        const url = URL.createObjectURL(png);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "omr-input-statistics.png";
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setMessage("统计卡片已下载。");
+    if (desktop) {
+      const saved = await invoke<string | null>(
+        "export_input_statistics_image",
+        await png.arrayBuffer(),
+      );
+      if (saved) {
+        setMessage(`统计卡片已保存至 ${saved}`);
         setShareOpen(false);
       }
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
+    } else {
+      const url = URL.createObjectURL(png);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "omr-input-statistics.png";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage("统计卡片已下载。");
+      setShareOpen(false);
     }
   }
 
@@ -2155,13 +2221,13 @@ export function InputStatistics({
                 report={report}
                 run={run}
                 onExport={exportReport}
-                onExportImage={() => setShareOpen(true)}
+                onExportImage={openShareDialog}
                 disabled={loading}
               />
             )}
             <Dashboard
               report={report}
-              onExportImage={() => setShareOpen(true)}
+              onExportImage={openShareDialog}
               range={range}
               onRangeChange={handleRangeChange}
               filter={filter}
@@ -2180,7 +2246,6 @@ export function InputStatistics({
                 report={report}
                 range={range}
                 filter={filter}
-                saving={loading}
                 onClose={() => setShareOpen(false)}
                 onSave={saveShareBlob}
               />

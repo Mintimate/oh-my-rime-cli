@@ -1,8 +1,5 @@
 export type CardTheme =
-  | "mint_light_blue"
-  | "mint_dark_blue"
-  | "mint_light_green"
-  | "mint_dark_green";
+  "mint_light_blue" | "mint_dark_blue" | "mint_light_green" | "mint_dark_green";
 
 export type ShareOptions = {
   theme: CardTheme;
@@ -182,9 +179,11 @@ function roundRect(
   ctx.closePath();
 }
 
-export async function renderStatisticsCardPng(
+// The dialog displays the export canvas directly. Only encode it on save.
+export function drawStatisticsCard(
+  canvas: HTMLCanvasElement,
   payload: StatisticsCardPayload,
-): Promise<Blob> {
+) {
   const width = 1040;
   const padX = 60;
   const innerW = width - padX * 2;
@@ -201,12 +200,11 @@ export async function renderStatisticsCardPng(
   if (payload.heatmap && payload.heatmap.cols > 0) cursorY += 156;
   const height = Math.max(360, cursorY + 76);
 
-  const canvas = document.createElement("canvas");
-  canvas.width = width * dpr;
-  canvas.height = height * dpr;
+  if (canvas.width !== width * dpr) canvas.width = width * dpr;
+  if (canvas.height !== height * dpr) canvas.height = height * dpr;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法初始化画布");
-  ctx.scale(dpr, dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const p = PALETTES[payload.theme];
   const font =
@@ -589,7 +587,9 @@ export async function renderStatisticsCardPng(
   }
   const rightW = ctx.measureText(payload.footerRight).width;
   ctx.fillText(payload.footerRight, width - padX - rightW, height - 42);
+}
 
+export function encodeStatisticsCard(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error("生成 PNG 失败"))),
