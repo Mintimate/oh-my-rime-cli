@@ -11,6 +11,7 @@ const USAGE: &str = "用法：
   oh-my-rime-cli --stats <Rime 用户目录> --pause | --resume | --upgrade | --clear | --uninstall
 
 默认只读，省略目录时读取平台首选路径。仅开启后在本机保存分钟与每日计数，不记录原文或按键。
+--hours 仅筛选小时明细，JSON 另含最多 365 天的每日汇总和本机路径。
 安装、升级和卸载后请重新部署 Rime。--clear 清空统计，--uninstall 同时删除统计数据。";
 
 fn print_report(report: &Report) {
@@ -22,7 +23,7 @@ fn print_report(report: &Report) {
     println!("\n输入统计 · {state}");
     if report.script_outdated {
         println!(
-            "提示：检测到旧版统计脚本，可运行 --upgrade 升级以解锁历史热力图、翻页率与词源统计。"
+            "提示：检测到旧版统计脚本，可运行 --upgrade 升级以解锁历史热力图、候选位分布与词源统计。"
         );
     }
     for msg in &report.notices {
@@ -64,7 +65,7 @@ fn print_report(report: &Report) {
         t.commits
     );
     if report.activity.active_minutes > 0 {
-        let avg = t.chars / report.activity.active_minutes;
+        let avg = (t.chars as f64 / report.activity.active_minutes as f64).round() as u64;
         println!(
             "活跃 {} 分钟 · 均速 {} 字/分 · 峰值 {} 字/分 · 最长连续 {} 分钟",
             report.activity.active_minutes,
@@ -78,7 +79,7 @@ fn print_report(report: &Report) {
             .chars
             .saturating_sub(t.han + t.letters + t.digits + t.cjk_punct + t.ascii_punct + t.emoji);
         println!(
-            "汉字 {} · 英文 {} · 数字 {} · 中标 {} · 英标 {} · Emoji {} · 其他 {}",
+            "汉字 {} · 英文 {} · 数字 {} · 中文标点 {} · 英文标点 {} · Emoji {} · 其他 {}",
             t.han, t.letters, t.digits, t.cjk_punct, t.ascii_punct, t.emoji, other
         );
     } else {
@@ -90,15 +91,13 @@ fn print_report(report: &Report) {
             t.chars - t.han - t.letters - t.digits
         );
     }
-    if t.rank_2_3 + t.rank_4_5 + t.rank_page > 0 || t.src_phrase + t.src_user + t.src_sentence > 0 {
-        let page_rate = if t.choices > 0 {
-            t.rank_page as f64 * 100.0 / t.choices as f64
-        } else {
-            0.0
-        };
+    let samples = t.src_phrase + t.src_user + t.src_sentence;
+    if samples > 0 {
+        let first = samples - t.rank_2_3 - t.rank_4_5 - t.rank_page;
+        let later_rate = t.rank_page as f64 * 100.0 / samples as f64;
         println!(
-            "候选位（1 / 2–3 / 4–5 / 翻页6+）  {} / {} / {} / {}（翻页率 {:.1}%）",
-            t.first, t.rank_2_3, t.rank_4_5, t.rank_page, page_rate
+            "候选位（1 / 2–3 / 4–5 / 6+）  {} / {} / {} / {}（第 6 位及以后占 {:.1}%，共 {} 次新版样本）",
+            first, t.rank_2_3, t.rank_4_5, t.rank_page, later_rate, samples
         );
         println!(
             "词源构成（系统词库 / 用户词 / 整句）  {} / {} / {}",
@@ -122,7 +121,7 @@ fn print_report(report: &Report) {
             .map(|d| format!("（{d}）"))
             .unwrap_or_default();
         println!(
-            "长期累计：连续活跃 {} 天 · 累计 {} 天 · 总计 {} 字 · 单日最高 {} 字{best}",
+            "近 365 天：连续活跃 {} 天 · 累计 {} 天 · 总计 {} 字 · 单日最高 {} 字{best}",
             report.history.streak_days,
             report.history.total_days_active,
             report.history.all_time_chars,
@@ -237,7 +236,9 @@ pub(super) fn menu(path: &str) -> Result<(), String> {
         print_report(&report);
         let mut ids = vec![];
         let action = if report.status == Status::Off {
-            println!("开启后在本机保存每分钟计数，不记录输入原文或按键。");
+            println!(
+                "开启后在本机保存 24 小时分钟计数和最多 365 天的每日汇总，不记录输入原文或按键。"
+            );
             let selected = prompt("输入要开启的方案 ID（多个用空格分隔，回车返回）: ")?;
             if selected.is_empty() {
                 return Ok(());
@@ -254,14 +255,20 @@ pub(super) fn menu(path: &str) -> Result<(), String> {
             } else {
                 "恢复"
             };
+            let upgrade = if report.script_outdated {
+                "，5 升级统计脚本"
+            } else {
+                ""
+            };
             match prompt(&format!(
-                "1 {toggle}，2 刷新，3 清理缓存，4 卸载并清空，回车返回: "
+                "1 {toggle}，2 刷新，3 清理缓存，4 卸载并清空{upgrade}，回车返回: "
             ))?
             .as_str()
             {
                 "1" if report.status == Status::Active => Action::Pause,
                 "1" => Action::Resume,
                 "2" => Action::Report,
+                "5" if report.script_outdated => Action::Upgrade,
                 operation @ ("3" | "4") => {
                     if !prompt("将永久删除此目录的全部统计缓存。确认继续？[y/N] ")?
                         .eq_ignore_ascii_case("y")
@@ -283,7 +290,7 @@ pub(super) fn menu(path: &str) -> Result<(), String> {
                 if action == Action::Clear {
                     println!("统计缓存已清理。");
                 }
-                if matches!(action, Action::Enable | Action::Uninstall) {
+                if matches!(action, Action::Enable | Action::Upgrade | Action::Uninstall) {
                     println!("配置已修改，请重新部署 Rime。");
                     return Ok(());
                 }
