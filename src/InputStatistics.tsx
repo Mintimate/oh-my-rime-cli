@@ -25,9 +25,11 @@ import {
   Play,
   Share2,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import { DirectoryToolbar, type DirectoryProps } from "./DirectoryToolbar";
@@ -59,7 +61,14 @@ import {
   type Schema,
 } from "./input-statistics-report";
 
-type Action = "enable" | "pause" | "resume" | "clear" | "uninstall" | "upgrade";
+type Action =
+  | "enable"
+  | "configure"
+  | "pause"
+  | "resume"
+  | "clear"
+  | "uninstall"
+  | "upgrade";
 type Run = (action: Action, schemas?: string[]) => void;
 type ChartMetric = "chars" | "firstRate" | "commits";
 
@@ -1055,30 +1064,99 @@ function Manage({
   disabled: boolean;
 }) {
   const [confirm, setConfirm] = useState<"clear" | "uninstall" | null>(null);
-  const paused = report.status === "paused";
+  const [editingSchemas, setEditingSchemas] = useState(false);
   const enabledSchemas = report.schemas.filter((s) => s.enabled);
-  const pending = enabledSchemas.some((s) => !s.deployed);
+  const enabledIds = enabledSchemas.map((s) => s.id);
+  const [draftIds, setDraftIds] = useState<string[]>(enabledIds);
+
+  const paused = report.status === "paused";
+  const missingPatch = enabledSchemas.some((s) => s.patched === false);
+  const pending = enabledSchemas.some(
+    (s) => s.patched !== false && !s.deployed,
+  );
+
+  function openSchemaEditor() {
+    setConfirm(null);
+    setDraftIds(enabledIds);
+    setEditingSchemas((v) => !v);
+  }
+
+  const selectable = report.schemas;
+  const normalizedDraft = draftIds.filter((id) =>
+    selectable.some((s) => s.id === id),
+  );
+  const allSelected =
+    selectable.length > 0 && normalizedDraft.length === selectable.length;
+  const removedCount = enabledIds.filter(
+    (id) => !normalizedDraft.includes(id),
+  ).length;
+  const hasChanges =
+    missingPatch ||
+    normalizedDraft.length !== enabledIds.length ||
+    normalizedDraft.some((id) => !enabledIds.includes(id));
+
   return (
     <section className="panel-card stats-management">
       <div className="stats-row">
         <div>
           <h3>
             <i
-              className={"stats-dot" + (paused || pending ? " pending" : "")}
+              className={
+                "stats-dot" +
+                (missingPatch
+                  ? " missing"
+                  : paused || pending
+                    ? " pending"
+                    : "")
+              }
             />
-            {paused ? "已暂停" : pending ? "等待重新部署" : "已开启"}
+            {paused
+              ? "已暂停"
+              : missingPatch
+                ? "补丁缺失"
+                : pending
+                  ? "等待重新部署"
+                  : "已开启"}
           </h3>
           <p className="stats-schema-tags">
             {enabledSchemas.map((s, i) => (
               <span key={s.id}>
                 {i > 0 && "、"}
                 {s.name}
-                {!s.deployed && <em className="stats-pending-tag">待部署</em>}
+                {s.patched === false ? (
+                  <em className="stats-pending-tag missing">缺补丁</em>
+                ) : (
+                  !s.deployed && <em className="stats-pending-tag">待部署</em>
+                )}
               </span>
             ))}
           </p>
         </div>
         <div className="stats-buttons">
+          {missingPatch && (
+            <button
+              className="check-rescan stats-repair-btn"
+              disabled={disabled}
+              onClick={() => {
+                setEditingSchemas(false);
+                run("configure", enabledIds);
+              }}
+              title="向缺失补丁的 .custom.yaml 重新写入统计处理器，保留现有统计数据"
+            >
+              <Wrench size={14} />
+              修复补丁
+            </button>
+          )}
+          <button
+            className="ghost-button"
+            disabled={disabled}
+            aria-expanded={editingSchemas}
+            onClick={openSchemaEditor}
+            title="追加或移除统计方案，保留未移除方案的历史数据"
+          >
+            <SlidersHorizontal size={14} />
+            管理方案
+          </button>
           <button
             className="ghost-button"
             disabled={disabled}
@@ -1108,7 +1186,10 @@ function Manage({
           <button
             className="ghost-button"
             disabled={disabled}
-            onClick={() => setConfirm("clear")}
+            onClick={() => {
+              setEditingSchemas(false);
+              setConfirm("clear");
+            }}
           >
             <Trash2 size={14} />
             清理缓存
@@ -1116,13 +1197,98 @@ function Manage({
           <button
             className="ghost-button"
             disabled={disabled}
-            onClick={() => setConfirm("uninstall")}
+            onClick={() => {
+              setEditingSchemas(false);
+              setConfirm("uninstall");
+            }}
           >
             <X size={14} />
             卸载
           </button>
         </div>
       </div>
+
+      {editingSchemas && (
+        <div className="stats-schema-editor">
+          <div className="stats-row">
+            <strong>
+              管理统计方案 <span>已选 {normalizedDraft.length} 项</span>
+            </strong>
+            {selectable.length > 1 && (
+              <button
+                type="button"
+                className="stats-select-all"
+                disabled={disabled}
+                onClick={() =>
+                  setDraftIds(
+                    allSelected ? [] : selectable.map((s) => s.id),
+                  )
+                }
+              >
+                {allSelected ? "取消全选" : "全选"}
+              </button>
+            )}
+          </div>
+          <div className="stats-options">
+            {selectable.map((s) => (
+              <label key={s.id}>
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={normalizedDraft.includes(s.id)}
+                  onChange={(e) =>
+                    setDraftIds(
+                      e.target.checked
+                        ? [...normalizedDraft, s.id]
+                        : normalizedDraft.filter((id) => id !== s.id),
+                    )
+                  }
+                />
+                <span>
+                  {s.name}
+                  <small>
+                    {s.id}
+                    {s.enabled && s.patched === false
+                      ? " · 补丁缺失，保存将自动修复"
+                      : s.enabled
+                        ? " · 已开启"
+                        : ""}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="stats-row stats-editor-footer">
+            <span className="stats-editor-hint">
+              {removedCount > 0
+                ? `将移除 ${removedCount} 个已取消方案的补丁与缓存，保留其余方案的历史数据。`
+                : "追加新方案或修复补丁不会影响现有方案的统计数据；保存后请重新部署 Rime。"}
+            </span>
+            <div className="stats-buttons">
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={disabled}
+                onClick={() => setEditingSchemas(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="check-rescan"
+                disabled={disabled || !normalizedDraft.length || !hasChanges}
+                onClick={() => {
+                  setEditingSchemas(false);
+                  run("configure", normalizedDraft);
+                }}
+              >
+                保存方案更改
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {confirm && (
         <div className="stats-row stats-confirm" role="alert">
           <span>
@@ -1654,6 +1820,7 @@ export function InputStatistics({
       setMessage(
         {
           enable: "统计扩展已安装，请重新部署 Rime 后刷新。",
+          configure: "统计方案与补丁已更新，请重新部署 Rime 后刷新。",
           pause: "已暂停，保留现有统计。",
           resume: "已恢复统计。",
           clear: "已清理此目录全部方案的统计缓存。",

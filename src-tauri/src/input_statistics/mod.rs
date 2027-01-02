@@ -20,6 +20,7 @@ pub enum Status {
 pub enum Action {
     Report,
     Enable,
+    Configure,
     Pause,
     Resume,
     Clear,
@@ -145,6 +146,8 @@ pub struct Schema {
     pub name: String,
     pub enabled: bool,
     pub deployed: bool,
+    #[serde(default)]
+    pub patched: bool,
     pub total: Counts,
     pub hours: Vec<Counts>,
     #[serde(default)]
@@ -252,6 +255,7 @@ fn schemas(store: &Store, notices: &mut Vec<String>) -> Vec<Schema> {
         }
         schemas.push(Schema {
             name: built.schema.name.unwrap_or_else(|| id.clone()),
+            patched: store.is_patched(&id),
             id,
             deployed: built
                 .engine
@@ -631,6 +635,7 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
                     id: id.clone(),
                     name: id.clone(),
                     deployed: false,
+                    patched: store.is_patched(&id),
                     enabled: true,
                     hours: vec![],
                     buckets: vec![],
@@ -718,12 +723,23 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
     merge_daily_activity(&slots, &mut global_daily);
     report.history = build_history(&global_daily, today);
 
-    if report.schemas.iter().any(|s| s.deployed != s.enabled) {
+    let missing_patch = report.schemas.iter().any(|s| s.enabled && !s.patched);
+    if missing_patch {
+        report.notices.push(
+            "部分已开启方案的 .custom.yaml 缺少统计补丁（可能已被手动移除），请点击「修复补丁」或「管理方案」重新写入。"
+                .into(),
+        );
+    }
+    let needs_redeploy = report
+        .schemas
+        .iter()
+        .any(|s| (s.enabled && s.patched && !s.deployed) || (!s.enabled && s.deployed));
+    if needs_redeploy {
         report.notices.push(
             if report.status == Status::Off {
                 "已关闭统计。请重新部署 Rime 以移除统计处理器，然后刷新。"
             } else {
-                "请重新部署 Rime 后刷新，让所选方案加载统计扩展。"
+                "请重新部署 Rime 后刷新，让所选方案加载或移除统计扩展。"
             }
             .into(),
         );
@@ -766,6 +782,21 @@ pub fn run(target: &str, action: Action, ids: Vec<String>, hours: usize) -> Resu
                 }
                 Action::Clear | Action::Uninstall => {
                     store.reset(state, action == Action::Uninstall)?
+                }
+                Action::Configure => {
+                    if ids.is_empty() || ids.len() > 128 {
+                        return Err("请至少保留一个统计方案（如需全部关闭请使用卸载）".into());
+                    }
+                    let available = schemas(&store, &mut Vec::new());
+                    for (i, id) in ids.iter().enumerate() {
+                        if ids[..i].contains(id) {
+                            return Err("所选方案存在重复".into());
+                        }
+                        if !state.ids.contains(id) && !available.iter().any(|s| s.id == *id) {
+                            return Err("所选方案未部署，请重新部署后再试".into());
+                        }
+                    }
+                    store.configure(state, ids)?;
                 }
                 Action::Upgrade => store.upgrade_script(&state.ids)?,
                 _ => unreachable!(),

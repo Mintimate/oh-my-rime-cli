@@ -61,6 +61,7 @@ export type Schema = Series & {
   name: string;
   enabled: boolean;
   deployed: boolean;
+  patched?: boolean;
 };
 
 export type Report = Series & {

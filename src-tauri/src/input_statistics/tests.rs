@@ -478,6 +478,46 @@ fn v2_daily_rows_and_streaks_aggregate_across_schemas() {
 }
 
 #[test]
+fn configure_repairs_missing_patch_and_adds_or_removes_schemas_preserving_data() {
+    let f = Fixture::new();
+    let original = "patch:\n  \"menu/page_size\": 5\n";
+    let a_yaml = f.root.join("a.custom.yaml");
+    fs::write(&a_yaml, original).unwrap();
+
+    // 1. Enable schema `a` and write a counter row.
+    let enabled = f.op(Action::Enable, &["a"]).unwrap();
+    assert!(enabled.schemas[0].enabled && enabled.schemas[0].patched);
+    f.row("a", 1440, "2 2 0 0 0 1 0 0 1 1");
+
+    // 2. Simulate user manually removing the statistics patch line from a.custom.yaml.
+    fs::write(&a_yaml, original).unwrap();
+    let broken = f.report(24, 1440);
+    assert!(broken.schemas[0].enabled && !broken.schemas[0].patched);
+    assert!(broken.notices.iter().any(|n| n.contains("缺少统计补丁")));
+
+    // 3. Configure with ["a", "b"]: repairs `a`'s patch, preserves `a`'s data, and adds `b`.
+    let updated = f.op(Action::Configure, &["a", "b"]).unwrap();
+    assert!(updated.schemas[0].enabled && updated.schemas[0].patched);
+    assert!(updated.schemas[1].enabled && updated.schemas[1].patched);
+    assert!(fs::read_to_string(&a_yaml)
+        .unwrap()
+        .contains(patch::PROCESSOR));
+    assert!(fs::read_to_string(f.root.join("b.custom.yaml"))
+        .unwrap()
+        .contains(patch::PROCESSOR));
+    assert_eq!(f.report(24, 1440).total.chars, 2);
+
+    // 4. Remove `a`, keep `b`: removes `a`'s patch & counters without touching `b`.
+    f.row("b", 1440, "3 3 0 0 0 0 1 0 1 1");
+    let pruned = f.op(Action::Configure, &["b"]).unwrap();
+    assert!(!pruned.schemas[0].enabled && !pruned.schemas[0].patched);
+    assert!(pruned.schemas[1].enabled && pruned.schemas[1].patched);
+    assert_eq!(fs::read_to_string(&a_yaml).unwrap(), original);
+    assert!(!f.data.join("stats-a.bin").exists());
+    assert_eq!(f.report(24, 1440).total.chars, 3);
+}
+
+#[test]
 fn names_are_safe() {
     assert!(valid_id("double_pinyin_flypy"));
     assert!(!valid_id("../escape"));

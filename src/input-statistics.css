@@ -248,6 +248,10 @@
   color: var(--check-warn);
   background: var(--check-warn-bg);
 }
+.stats-pending-tag.missing {
+  color: var(--stats-error);
+  background: var(--stats-error-bg);
+}
 .stats-dot,
 .stats-detail i,
 .stats-legend i {
@@ -263,6 +267,38 @@
 }
 .stats-dot.pending {
   background: var(--check-warn);
+}
+.stats-dot.missing {
+  background: var(--stats-error);
+}
+.stats-repair-btn {
+  font-size: 12px;
+  padding: 7px 11px;
+  line-height: 1.4;
+}
+.stats-schema-editor {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--check-line);
+  display: grid;
+  gap: 12px;
+}
+.stats-schema-editor strong {
+  font-size: 13px;
+  color: var(--stats-text);
+}
+.stats-schema-editor strong span {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--check-muted);
+  margin-left: 6px;
+}
+.stats-editor-footer {
+  padding-top: 4px;
+}
+.stats-editor-hint {
+  font-size: 12px;
+  color: var(--check-muted);
 }
 .stats-management .ghost-button {
   font-size: 12px;

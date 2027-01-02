@@ -277,6 +277,14 @@ impl Store {
             .map(|bytes| read(&bytes[HEADER.len()..])))
     }
 
+    pub fn is_patched(&self, id: &str) -> bool {
+        read(&self.root.join(format!("{id}.custom.yaml")), TEXT_LIMIT)
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .is_some_and(|text| text.contains(patch::PROCESSOR))
+    }
+
     fn patch(&self, id: &str, install: bool) -> Result<Change, String> {
         let path = self.root.join(format!("{id}.custom.yaml"));
         let before = read(&path, TEXT_LIMIT)?;
@@ -445,6 +453,75 @@ impl Store {
                 path,
                 before: Some(existing),
                 after: Some(SCRIPT.to_vec()),
+            });
+        }
+        apply(&changes)
+    }
+
+    pub fn configure(&self, mut state: Control, ids: Vec<String>) -> Result<(), String> {
+        if self.script_outdated().is_none() {
+            return Err("统计脚本缺失或已改动，请检查 lua/omr_input_statistics.lua".into());
+        }
+        let resume = state.status == Status::Active;
+        if resume {
+            self.switch(&mut state, Status::Paused)?;
+        }
+        let mut changes = Vec::new();
+        for old_id in &state.ids {
+            if !ids.contains(old_id) {
+                let change = self.patch(old_id, false)?;
+                if change.before != change.after {
+                    changes.push(change);
+                }
+                let path = self.path(old_id);
+                if path.try_exists().map_err(|e| e.to_string())? {
+                    let before = self.counter(old_id)?;
+                    changes.push(Change {
+                        path,
+                        before: Some(before),
+                        after: None,
+                    });
+                }
+                let daily = self.daily_path(old_id);
+                if let Some(daily_before) = self.daily_counter(old_id)? {
+                    changes.push(Change {
+                        path: daily,
+                        before: Some(daily_before),
+                        after: None,
+                    });
+                }
+            }
+        }
+        for id in &ids {
+            if !self.is_patched(id) {
+                changes.push(self.patch(id, true)?);
+            }
+            let path = self.path(id);
+            if !path.try_exists().map_err(|e| e.to_string())? {
+                changes.push(Change {
+                    path,
+                    before: None,
+                    after: Some(HEADER.to_vec()),
+                });
+            }
+            let daily = self.daily_path(id);
+            if !daily.try_exists().map_err(|e| e.to_string())? {
+                changes.push(Change {
+                    path: daily,
+                    before: None,
+                    after: Some(HEADER.to_vec()),
+                });
+            }
+        }
+        let next_control = Control {
+            status: if resume { Status::Active } else { state.status },
+            ids,
+        };
+        if next_control.bytes() != state.bytes() {
+            changes.push(Change {
+                path: self.data.join("control"),
+                before: Some(state.bytes()),
+                after: Some(next_control.bytes()),
             });
         }
         apply(&changes)

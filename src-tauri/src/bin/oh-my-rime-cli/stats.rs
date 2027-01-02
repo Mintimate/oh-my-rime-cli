@@ -8,11 +8,12 @@ use std::io::{self, Write};
 const USAGE: &str = "用法：
   oh-my-rime-cli --stats [Rime 用户目录] [--hours 1..24] [--json]
   oh-my-rime-cli --stats <Rime 用户目录> --enable --schema <方案 ID> [--schema <其他 ID>]
+  oh-my-rime-cli --stats <Rime 用户目录> --configure --schema <方案 ID> [--schema <其他 ID>]
   oh-my-rime-cli --stats <Rime 用户目录> --pause | --resume | --upgrade | --clear | --uninstall
 
 默认只读，省略目录时读取平台首选路径。仅开启后在本机保存分钟与每日计数，不记录原文或按键。
 --hours 仅筛选小时明细，JSON 另含最多 365 天的每日汇总和本机路径。
-安装、升级和卸载后请重新部署 Rime。--clear 清空统计，--uninstall 同时删除统计数据。";
+安装、更改方案、升级和卸载后请重新部署 Rime。--clear 清空统计，--uninstall 同时删除统计数据。";
 
 fn print_report(report: &Report) {
     let state = match report.status {
@@ -37,7 +38,13 @@ fn print_report(report: &Report) {
                 "  {} ({}) · {} · {} 字符 / {} 次",
                 s.id,
                 s.name,
-                if s.deployed { "已部署" } else { "待部署" },
+                if !s.patched {
+                    "缺补丁"
+                } else if s.deployed {
+                    "已部署"
+                } else {
+                    "待部署"
+                },
                 s.total.chars,
                 s.total.commits
             );
@@ -174,6 +181,7 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
             flag if action == Action::Report => {
                 action = match flag {
                     "--enable" => Action::Enable,
+                    "--configure" => Action::Configure,
                     "--pause" => Action::Pause,
                     "--resume" => Action::Resume,
                     "--upgrade" => Action::Upgrade,
@@ -186,8 +194,8 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
         }
     }
     if (action != Action::Report && target.is_none())
-        || (action == Action::Enable && ids.is_empty())
-        || (action != Action::Enable && !ids.is_empty())
+        || (matches!(action, Action::Enable | Action::Configure) && ids.is_empty())
+        || (!matches!(action, Action::Enable | Action::Configure) && !ids.is_empty())
     {
         return Err(USAGE.into());
     }
