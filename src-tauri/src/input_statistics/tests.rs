@@ -643,6 +643,31 @@ fn configure_refuses_linked_counters() {
 }
 
 #[test]
+fn stale_desktop_selection_cannot_remove_a_newly_enabled_schema() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    f.op(Action::Configure, &["a", "b"]).unwrap();
+    f.row("b", 1440, "2 2 0 0 0 1 0 0 1 1");
+    let configure = |expected: &[String]| {
+        run_checked(
+            f.root.to_str().unwrap(),
+            Action::Configure,
+            vec!["a".into()],
+            24,
+            Some(expected),
+        )
+    };
+    assert!(configure(&["a".into()]).unwrap_err().contains("刷新"));
+    let report = f.report(24, 1440);
+    assert_eq!(report.total.chars, 2);
+    assert!(report.schemas[1].enabled && report.schemas[1].patched);
+    assert_eq!(report.status, Status::Active);
+    // Report order can differ from the order recorded by the CLI.
+    configure(&["b".into(), "a".into()]).unwrap();
+    assert!(!f.data.join("stats-b.bin").exists());
+}
+
+#[test]
 fn names_are_safe() {
     assert!(valid_id("double_pinyin_flypy"));
     assert!(!valid_id("../escape"));

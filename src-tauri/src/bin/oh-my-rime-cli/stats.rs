@@ -13,6 +13,7 @@ const USAGE: &str = "用法：
 
 默认只读，省略目录时读取平台首选路径。仅开启后在本机保存分钟与每日计数，不记录原文或按键。
 --hours 仅筛选小时明细，JSON 另含最多 365 天的每日汇总和本机路径。
+--configure 使用完整方案列表并修复缺失补丁。未列出的已开启方案将移除补丁并永久删除统计历史。
 安装、更改方案、升级和卸载后请重新部署 Rime。--clear 清空统计，--uninstall 同时删除统计数据。";
 
 fn print_report(report: &Report) {
@@ -194,8 +195,7 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
         }
     }
     if (action != Action::Report && target.is_none())
-        || (matches!(action, Action::Enable | Action::Configure) && ids.is_empty())
-        || (!matches!(action, Action::Enable | Action::Configure) && !ids.is_empty())
+        || (matches!(action, Action::Enable | Action::Configure) == ids.is_empty())
     {
         return Err(USAGE.into());
     }
@@ -219,6 +219,8 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
     } else {
         if action == Action::Clear {
             println!("统计缓存已清理。");
+        } else if action == Action::Configure {
+            println!("已保存统计方案，请重新部署 Rime。");
         } else if action == Action::Upgrade {
             println!("统计脚本已升级至最新版，请重新部署 Rime。");
         }

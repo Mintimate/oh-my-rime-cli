@@ -32,6 +32,41 @@ function counts(chars) {
 }
 
 const today = 20000;
+test("schema selection excludes inactive deployed processors and case aliases", () => {
+  const schemas = [
+    { id: "a", enabled: true, deployed: true, patched: true },
+    { id: "b", enabled: false, deployed: true },
+    { id: "c", enabled: false, deployed: false },
+    { id: "A", enabled: false, deployed: false },
+  ];
+  const result = stats.schemaSelection(schemas, [
+    "a",
+    "b",
+    "c",
+    "A",
+    "c",
+    "gone",
+  ]);
+  assert.deepEqual(result.ids, ["a", "c"]);
+  assert.deepEqual(result.removed, []);
+  assert.ok(result.pending);
+  assert.ok(result.hasChanges);
+  assert.deepEqual(stats.schemaSelection(schemas, ["c"]).removed, ["a"]);
+});
+
+test("patch repair is available without changing the selected schemas", () => {
+  const schemas = [{ id: "a", enabled: true, deployed: true, patched: false }];
+  const repair = stats.schemaSelection(schemas, ["a"]);
+  assert.ok(repair.missingPatch && repair.hasChanges);
+  assert.deepEqual(repair.removed, []);
+  schemas[0].patched = true;
+  assert.equal(stats.schemaSelection(schemas, ["a"]).hasChanges, false);
+  const data = report();
+  assert.ok(stats.validReport(data));
+  data.schemas[0].patched = "false";
+  assert.equal(stats.validReport(data), false);
+});
+
 function series(chars, days) {
   return {
     total: counts(chars),

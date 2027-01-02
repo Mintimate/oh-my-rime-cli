@@ -51,6 +51,7 @@ import {
   choiceRanks,
   dayIndexToDateStr,
   statisticsRange,
+  schemaSelection,
   validReport,
   type Counts,
   type DailyRecord,
@@ -1065,35 +1066,34 @@ function Manage({
 }) {
   const [confirm, setConfirm] = useState<"clear" | "uninstall" | null>(null);
   const [editingSchemas, setEditingSchemas] = useState(false);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
   const enabledSchemas = report.schemas.filter((s) => s.enabled);
   const enabledIds = enabledSchemas.map((s) => s.id);
   const [draftIds, setDraftIds] = useState<string[]>(enabledIds);
 
   const paused = report.status === "paused";
-  const missingPatch = enabledSchemas.some((s) => s.patched === false);
-  const pending = enabledSchemas.some(
-    (s) => s.patched !== false && !s.deployed,
-  );
+  const {
+    ids: normalizedDraft,
+    removed,
+    selectable,
+    pending,
+    missingPatch,
+    hasChanges,
+  } = schemaSelection(report.schemas, draftIds);
+  const allSelected =
+    selectable.length > 0 && normalizedDraft.length === selectable.length;
+  const tooMany = normalizedDraft.length > 128;
+
+  function changeDraft(ids: string[]) {
+    setConfirmRemoval(false);
+    setDraftIds(ids);
+  }
 
   function openSchemaEditor() {
     setConfirm(null);
-    setDraftIds(enabledIds);
+    changeDraft(enabledIds);
     setEditingSchemas((v) => !v);
   }
-
-  const selectable = report.schemas;
-  const normalizedDraft = draftIds.filter((id) =>
-    selectable.some((s) => s.id === id),
-  );
-  const allSelected =
-    selectable.length > 0 && normalizedDraft.length === selectable.length;
-  const removedCount = enabledIds.filter(
-    (id) => !normalizedDraft.includes(id),
-  ).length;
-  const hasChanges =
-    missingPatch ||
-    normalizedDraft.length !== enabledIds.length ||
-    normalizedDraft.some((id) => !enabledIds.includes(id));
 
   return (
     <section className="panel-card stats-management">
@@ -1138,6 +1138,7 @@ function Manage({
               className="check-rescan stats-repair-btn"
               disabled={disabled}
               onClick={() => {
+                setConfirm(null);
                 setEditingSchemas(false);
                 run("configure", enabledIds);
               }}
@@ -1220,9 +1221,7 @@ function Manage({
                 className="stats-select-all"
                 disabled={disabled}
                 onClick={() =>
-                  setDraftIds(
-                    allSelected ? [] : selectable.map((s) => s.id),
-                  )
+                  changeDraft(allSelected ? [] : selectable.map((s) => s.id))
                 }
               >
                 {allSelected ? "取消全选" : "全选"}
@@ -1237,7 +1236,7 @@ function Manage({
                   disabled={disabled}
                   checked={normalizedDraft.includes(s.id)}
                   onChange={(e) =>
-                    setDraftIds(
+                    changeDraft(
                       e.target.checked
                         ? [...normalizedDraft, s.id]
                         : normalizedDraft.filter((id) => id !== s.id),
@@ -1258,11 +1257,30 @@ function Manage({
               </label>
             ))}
           </div>
-          <div className="stats-row stats-editor-footer">
+          {report.schemas.length > selectable.length && (
             <span className="stats-editor-hint">
-              {removedCount > 0
-                ? `将移除 ${removedCount} 个已取消方案的补丁与缓存，保留其余方案的历史数据。`
-                : "追加新方案或修复补丁不会影响现有方案的统计数据；保存后请重新部署 Rime。"}
+              已移除但仍在部署中或 ID
+              与已启用方案仅大小写不同的方案暂不可选。请核对方案并重新部署
+              Rime。
+            </span>
+          )}
+          <div
+            className={
+              "stats-row stats-editor-footer" +
+              (confirmRemoval ? " stats-confirm" : "")
+            }
+          >
+            <span
+              className="stats-editor-hint"
+              role={confirmRemoval ? "alert" : "status"}
+            >
+              {tooMany
+                ? "最多可选择 128 个方案。"
+                : !normalizedDraft.length
+                  ? "请至少保留一个方案。若要全部关闭，请使用卸载。"
+                  : removed.length > 0
+                    ? `将移除 ${removed.join("、")} 的补丁，并永久删除这些方案的分钟计数和每日历史。其余方案的数据会保留。`
+                    : "添加方案或修复补丁会保留已有统计，保存后请重新部署 Rime。"}
             </span>
             <div className="stats-buttons">
               <button
@@ -1276,13 +1294,19 @@ function Manage({
               <button
                 type="button"
                 className="check-rescan"
-                disabled={disabled || !normalizedDraft.length || !hasChanges}
+                disabled={
+                  disabled || tooMany || !normalizedDraft.length || !hasChanges
+                }
                 onClick={() => {
+                  if (removed.length > 0 && !confirmRemoval) {
+                    setConfirmRemoval(true);
+                    return;
+                  }
                   setEditingSchemas(false);
                   run("configure", normalizedDraft);
                 }}
               >
-                保存方案更改
+                {confirmRemoval ? "确认移除并删除历史" : "保存方案更改"}
               </button>
             </div>
           </div>
@@ -1721,6 +1745,7 @@ async function request(
   action: Action | "report",
   schemas: string[] = [],
   hours = 24,
+  expectedSchemas?: string[],
 ): Promise<Report> {
   if (isTauri())
     return invoke<Report>("input_statistics", {
@@ -1728,6 +1753,7 @@ async function request(
       action,
       schemas,
       hours,
+      expectedSchemas,
     });
   if (action !== "report") throw new Error("请在桌面应用中管理统计。");
   const response = await fetch("./input-statistics.json", {
@@ -1797,6 +1823,16 @@ export function InputStatistics({
     };
   }, [path, hours, revision, busy, desktop]);
 
+  useEffect(() => {
+    if (
+      filter &&
+      report &&
+      !report.schemas.some((s) => s.enabled && s.id === filter)
+    ) {
+      setFilter("");
+    }
+  }, [filter, report]);
+
   function handleRangeChange(next: RangeKey) {
     setRange(next);
     const opt = RANGE_OPTIONS.find((o) => o.key === next);
@@ -1810,7 +1846,11 @@ export function InputStatistics({
     setError("");
     setMessage("");
     try {
-      const next = await request(path, action, schemas, hours);
+      const expected =
+        action === "configure"
+          ? report?.schemas.filter((s) => s.enabled).map((s) => s.id)
+          : undefined;
+      const next = await request(path, action, schemas, hours, expected);
       setReport(next);
       if (
         (action === "enable" || action === "uninstall") &&
@@ -1948,6 +1988,10 @@ export function InputStatistics({
           <>
             {desktop && (
               <Manage
+                key={report.schemas
+                  .filter((s) => s.enabled)
+                  .map((s) => s.id)
+                  .join(",")}
                 report={report}
                 run={run}
                 onExport={exportReport}

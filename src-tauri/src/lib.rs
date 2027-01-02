@@ -44,6 +44,7 @@ async fn input_statistics(
     target_dir: String,
     action: input_statistics::Action,
     schemas: Vec<String>,
+    expected_schemas: Option<Vec<String>>,
     hours: Option<usize>,
 ) -> Result<input_statistics::Report, String> {
     let _task = state
@@ -52,7 +53,12 @@ async fn input_statistics(
         .map_err(|_| "已有任务正在执行，请稍后重试".to_string())?;
     let hours = hours.unwrap_or(24);
     tauri::async_runtime::spawn_blocking(move || {
-        input_statistics::run(&target_dir, action, schemas, hours)
+        if action == input_statistics::Action::Configure {
+            let expected = expected_schemas.ok_or("请刷新统计报告后重新选择方案。")?;
+            input_statistics::run_checked(&target_dir, action, schemas, hours, Some(&expected))
+        } else {
+            input_statistics::run(&target_dir, action, schemas, hours)
+        }
     })
     .await
     .map_err(|e| format!("输入统计异常（{e}）"))?

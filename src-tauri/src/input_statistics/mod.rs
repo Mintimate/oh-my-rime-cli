@@ -727,7 +727,7 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
     let missing_patch = report.schemas.iter().any(|s| s.enabled && !s.patched);
     if missing_patch {
         report.notices.push(
-            "部分已开启方案的 .custom.yaml 缺少统计补丁（可能已被手动移除），请点击「修复补丁」或「管理方案」重新写入。"
+            "部分已开启方案的 .custom.yaml 缺少统计补丁或补丁已改动。请使用「修复补丁」或通过 --configure 指定完整方案列表。"
                 .into(),
         );
     }
@@ -749,6 +749,16 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
 }
 
 pub fn run(target: &str, action: Action, ids: Vec<String>, hours: usize) -> Result<Report, String> {
+    run_checked(target, action, ids, hours, None)
+}
+
+pub fn run_checked(
+    target: &str,
+    action: Action,
+    ids: Vec<String>,
+    hours: usize,
+    expected_ids: Option<&[String]>,
+) -> Result<Report, String> {
     if !(1..=24).contains(&hours) {
         return Err("统计范围应为 1 至 24 小时".into());
     }
@@ -785,8 +795,16 @@ pub fn run(target: &str, action: Action, ids: Vec<String>, hours: usize) -> Resu
                     store.reset(state, action == Action::Uninstall)?
                 }
                 Action::Configure => {
+                    // The desktop may be showing an older snapshot than the CLI.
+                    // Never treat schemas absent from that snapshot as removals.
+                    if expected_ids.is_some_and(|expected| {
+                        expected.len() != state.ids.len()
+                            || state.ids.iter().any(|id| !expected.contains(id))
+                    }) {
+                        return Err("统计方案已被其他操作更改，请刷新后重新选择。".into());
+                    }
                     if ids.is_empty() || ids.len() > 128 {
-                        return Err("请至少保留一个统计方案（如需全部关闭请使用卸载）".into());
+                        return Err("请选择 1 至 128 个统计方案，如需全部关闭请使用卸载。".into());
                     }
                     let mut available = None;
                     for (i, id) in ids.iter().enumerate() {

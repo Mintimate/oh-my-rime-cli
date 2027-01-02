@@ -404,11 +404,36 @@ export function validReport(data: Report) {
         typeof s?.name === "string" &&
         typeof s.id === "string" &&
         typeof s.enabled === "boolean" &&
+        (s.patched === undefined || typeof s.patched === "boolean") &&
         (!s.enabled || validSeries(s, hours, bucketMinutes)),
     ) &&
     Array.isArray(data.notices) &&
     data.notices.every((n) => typeof n === "string")
   );
+}
+
+export function schemaSelection(schemas: Schema[], draft: string[]) {
+  const enabled = schemas.filter((s) => s.enabled);
+  const enrolled = new Set(enabled.map((s) => s.id.toLowerCase()));
+  const selectable = schemas.filter(
+    (s) => s.enabled || (!s.deployed && !enrolled.has(s.id.toLowerCase())),
+  );
+  const selected = new Set(draft);
+  const ids = selectable.filter((s) => selected.has(s.id)).map((s) => s.id);
+  const removed = enabled.filter((s) => !selected.has(s.id)).map((s) => s.id);
+  const missingPatch = enabled.some((s) => s.patched === false);
+  const pending = schemas.some((s) =>
+    s.enabled ? s.patched !== false && !s.deployed : s.deployed,
+  );
+  return {
+    ids,
+    removed,
+    selectable,
+    missingPatch,
+    pending,
+    hasChanges:
+      missingPatch || removed.length > 0 || ids.length !== enabled.length,
+  };
 }
 
 export const formatNumber = (n: number) => n.toLocaleString("zh-CN");
