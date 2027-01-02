@@ -2,7 +2,7 @@ mod patch;
 mod storage;
 
 use crate::rime_core::{read_yaml, DefaultConfig};
-use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike, Utc};
+use chrono::{Local, NaiveDate, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use storage::{Store, DAILY_ROW_SIZE, ROW_SIZE};
@@ -94,6 +94,8 @@ pub struct Activity {
     pub peak_minute_chars: u64,
     pub peak_minute_time: Option<i64>,
     pub longest_streak_minutes: u64,
+    #[serde(default)]
+    pub periods: [u64; 4],
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -102,6 +104,8 @@ pub struct DailyRecord {
     pub day_index: i64,
     pub date: String,
     pub total: Counts,
+    #[serde(default)]
+    pub activity_by_schema: bool,
     pub active_minutes: u64,
     pub peak_minute_chars: u64,
     pub periods: [u64; 4],
@@ -110,6 +114,7 @@ pub struct DailyRecord {
 impl DailyRecord {
     fn merge(&mut self, other: &Self) {
         self.total.add(&other.total);
+        self.activity_by_schema = true;
         self.active_minutes += other.active_minutes;
         if other.peak_minute_chars > self.peak_minute_chars {
             self.peak_minute_chars = other.peak_minute_chars;
@@ -158,6 +163,8 @@ pub struct Report {
     pub script_outdated: bool,
     pub start_time: i64,
     pub generated_at: i64,
+    #[serde(default)]
+    pub today_index: i64,
     pub cache_dir: String,
     pub cache_bytes: u64,
     #[serde(default = "default_bucket_minutes")]
@@ -202,29 +209,22 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-fn epoch_date() -> NaiveDate {
-    NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
-}
-
 fn local_day_and_period(timestamp: i64) -> (i64, usize) {
     if let Some(dt) = Local.timestamp_opt(timestamp, 0).single() {
-        let day_index = dt
-            .date_naive()
-            .signed_duration_since(epoch_date())
-            .num_days();
-        let period = (dt.hour() as usize / 6).min(3);
-        (day_index, period)
+        (
+            i64::from(dt.date_naive().to_epoch_days()),
+            dt.hour() as usize / 6,
+        )
     } else {
         (
             timestamp.div_euclid(86400),
-            ((timestamp.rem_euclid(86400)) / 21600) as usize,
+            (timestamp.rem_euclid(86400) / 21600) as usize,
         )
     }
 }
 
-fn day_index_to_date(day_index: i64) -> String {
-    let date = epoch_date() + chrono::Duration::days(day_index);
-    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
+fn day_index_to_date(day_index: i64) -> Option<String> {
+    Some(NaiveDate::from_epoch_days(day_index.try_into().ok()?)?.to_string())
 }
 
 fn schemas(store: &Store, notices: &mut Vec<String>) -> Vec<Schema> {
@@ -304,10 +304,14 @@ fn parse_counts(vals: &[u64]) -> Option<Counts> {
     {
         return None;
     }
-    if vals.len() == 20
-        && (first + rank_2_3 + rank_4_5 + rank_page != choices
-            || src_phrase + src_user + src_sentence != choices
-            || max_len > chars)
+    // A v1 minute merged by v2 retains its old choices and firsts, but only
+    // the v2 samples have known sources and non-first ranks.
+    let ranked_later = rank_2_3 + rank_4_5 + rank_page;
+    let sourced = src_phrase + src_user + src_sentence;
+    if first + ranked_later > choices
+        || ranked_later > sourced
+        || sourced - ranked_later > first
+        || max_len > chars
     {
         return None;
     }
@@ -333,6 +337,17 @@ fn parse_counts(vals: &[u64]) -> Option<Counts> {
     })
 }
 
+// Bound every counter before arithmetic. Even 365 days across 128 schemas
+// of u32 counters fit in u64 and are exact when exported as JS numbers.
+fn read_values<'a>(fields: impl Iterator<Item = &'a str>, values: &mut [u64]) -> Option<usize> {
+    let mut len = 0;
+    for token in fields {
+        *values.get_mut(len)? = u64::from(token.parse::<u32>().ok()?);
+        len += 1;
+    }
+    Some(len)
+}
+
 // See resources/input_statistics.lua. Reject damaged, misplaced or impossible rows.
 fn decode(row: &[u8], slot: usize) -> Option<(i64, Counts)> {
     if row.len() != ROW_SIZE || row.last() != Some(&b'\n') {
@@ -343,11 +358,9 @@ fn decode(row: &[u8], slot: usize) -> Option<(i64, Counts)> {
     if minute <= 0 || minute % 1440 != slot as i64 {
         return None;
     }
-    let mut vals = Vec::with_capacity(20);
-    for token in fields {
-        vals.push(u64::from(token.parse::<u32>().ok()?));
-    }
-    let counts = parse_counts(&vals)?;
+    let mut vals = [0; 20];
+    let len = read_values(fields, &mut vals)?;
+    let counts = parse_counts(&vals[..len])?;
     Some((minute, counts))
 }
 
@@ -360,23 +373,24 @@ fn decode_daily(row: &[u8], slot: usize) -> Option<DailyRecord> {
     if day_index <= 0 || day_index % 365 != slot as i64 {
         return None;
     }
-    let mut vals = Vec::with_capacity(26);
-    for token in fields {
-        vals.push(token.parse::<u64>().ok()?);
-    }
-    if vals.len() != 26 {
+    let mut vals = [0; 26];
+    if read_values(fields, &mut vals)? != vals.len() {
         return None;
     }
     let total = parse_counts(&vals[..20])?;
     let active_minutes = vals[20];
     let peak_minute_chars = vals[21];
     let periods = [vals[22], vals[23], vals[24], vals[25]];
-    if peak_minute_chars > total.chars || periods.iter().sum::<u64>() > total.chars {
+    if !(1..=total.commits).contains(&active_minutes)
+        || !(1..=total.chars).contains(&peak_minute_chars)
+        || periods.iter().sum::<u64>() != total.chars
+    {
         return None;
     }
     Some(DailyRecord {
         day_index,
-        date: day_index_to_date(day_index),
+        date: day_index_to_date(day_index)?,
+        activity_by_schema: false,
         total,
         active_minutes,
         peak_minute_chars,
@@ -394,53 +408,34 @@ fn bucket_minutes_for_hours(hours: usize) -> usize {
     }
 }
 
-fn compute_activity(active: &BTreeMap<i64, u64>) -> Activity {
-    if active.is_empty() {
-        return Activity::default();
-    }
-    let mut peak_minute_chars = 0u64;
-    let mut peak_minute_time = None;
-    let mut longest_streak = 0u64;
-    let mut seg_start: Option<i64> = None;
-    let mut prev: Option<i64> = None;
-
-    for (&minute, &chars) in active {
-        if chars >= peak_minute_chars {
-            peak_minute_chars = chars;
-            peak_minute_time = Some(minute * 60);
+fn compute_activity(minutes: &[u64], start: i64, periods: [u64; 4]) -> Activity {
+    let mut activity = Activity {
+        periods,
+        ..Activity::default()
+    };
+    let mut streak = 0;
+    for (offset, &chars) in minutes.iter().enumerate() {
+        if chars == 0 {
+            streak = 0;
+            continue;
         }
-        match prev {
-            Some(p) if minute - p <= 2 => {
-                let len = (minute - seg_start.unwrap_or(minute) + 1) as u64;
-                if len > longest_streak {
-                    longest_streak = len;
-                }
-            }
-            _ => {
-                seg_start = Some(minute);
-                if longest_streak < 1 {
-                    longest_streak = 1;
-                }
-            }
+        streak += 1;
+        activity.active_minutes += 1;
+        activity.longest_streak_minutes = activity.longest_streak_minutes.max(streak);
+        if chars >= activity.peak_minute_chars {
+            activity.peak_minute_chars = chars;
+            activity.peak_minute_time = Some((start + offset as i64) * 60);
         }
-        prev = Some(minute);
     }
-
-    Activity {
-        active_minutes: active.len() as u64,
-        peak_minute_chars,
-        peak_minute_time,
-        longest_streak_minutes: longest_streak,
-    }
+    activity
 }
 
 fn build_history(daily_map: &BTreeMap<i64, DailyRecord>, today: i64) -> HistorySummary {
     let earliest = today - 364;
-    let mut days: Vec<DailyRecord> = daily_map
+    let days: Vec<DailyRecord> = daily_map
         .range(earliest..=today)
         .map(|(_, r)| r.clone())
         .collect();
-    days.sort_by_key(|r| r.day_index);
 
     let mut best_day_chars = 0u64;
     let mut best_day_date = None;
@@ -461,15 +456,13 @@ fn build_history(daily_map: &BTreeMap<i64, DailyRecord>, today: i64) -> HistoryS
     }
 
     // Streak: count consecutive active days ending at today (or yesterday if today has no commits yet).
-    let mut streak_days = 0u64;
     let mut cursor = if daily_map.contains_key(&today) {
         today
-    } else if daily_map.contains_key(&(today - 1)) {
-        today - 1
     } else {
-        today + 1
+        today - 1
     };
-    while daily_map.contains_key(&cursor) {
+    let mut streak_days = 0;
+    while cursor >= earliest && daily_map.contains_key(&cursor) {
         streak_days += 1;
         cursor -= 1;
     }
@@ -486,17 +479,48 @@ fn build_history(daily_map: &BTreeMap<i64, DailyRecord>, today: i64) -> HistoryS
     }
 }
 
+// Reuse each local-time conversion across schemas. Slots cover exactly the
+// last 24 hours even when the selected hourly window is shorter.
+#[derive(Default, Clone, Copy)]
+struct MinuteSlot {
+    local: Option<(i64, usize)>,
+    chars: u64,
+}
+
+fn merge_daily_activity(slots: &[MinuteSlot], days: &mut BTreeMap<i64, DailyRecord>) {
+    let mut coverage = BTreeMap::new();
+    for slot in slots {
+        if let Some((day, _)) = slot.local {
+            let (chars, minutes, peak) = coverage.entry(day).or_insert((0, 0, 0u64));
+            *chars += slot.chars;
+            *minutes += 1;
+            *peak = (*peak).max(slot.chars);
+        }
+    }
+    for (day, (chars, minutes, peak)) in coverage {
+        if let Some(record) = days.get_mut(&day) {
+            // Older daily totals cannot tell us which minutes overlapped.
+            if record.activity_by_schema && record.total.chars == chars {
+                record.active_minutes = minutes;
+                record.peak_minute_chars = peak;
+                record.activity_by_schema = false;
+            }
+        }
+    }
+}
+
 fn aggregate(
     data: &[u8],
     start: i64,
-    hours: &mut [Counts],
+    schema: &mut Schema,
     bucket_minutes: usize,
-    buckets: &mut [Counts],
-    active_minutes: &mut BTreeMap<i64, u64>,
+    slots: &mut [MinuteSlot],
     fallback_days: &mut BTreeMap<i64, DailyRecord>,
 ) -> bool {
     let mut valid = true;
-    let end = start + hours.len() as i64 * 60;
+    let mut minutes = vec![0; schema.hours.len() * 60];
+    let end = start + minutes.len() as i64;
+    let mut periods = [0; 4];
     for (slot, row) in data.chunks(ROW_SIZE).enumerate() {
         if row.iter().all(|b| *b == 0) {
             continue;
@@ -505,34 +529,35 @@ fn aggregate(
             valid = false;
             continue;
         };
-        if (start..end).contains(&minute) {
-            let offset = (minute - start) as usize;
-            hours[offset / 60].add(&counts);
-            let b_idx = offset / bucket_minutes;
-            if b_idx < buckets.len() {
-                buckets[b_idx].add(&counts);
-            }
-            *active_minutes.entry(minute).or_insert(0) += counts.chars;
-
-            let (day_index, period) = local_day_and_period(minute * 60);
-            let entry = fallback_days
-                .entry(day_index)
-                .or_insert_with(|| DailyRecord {
-                    day_index,
-                    date: day_index_to_date(day_index),
-                    total: Counts::default(),
-                    active_minutes: 0,
-                    peak_minute_chars: 0,
-                    periods: [0; 4],
-                });
-            entry.total.add(&counts);
-            entry.active_minutes += 1;
-            if counts.chars > entry.peak_minute_chars {
-                entry.peak_minute_chars = counts.chars;
-            }
-            entry.periods[period] += counts.chars;
+        // Legacy fallback always covers the entire ring, even for --hours 1.
+        if !(end - 1440..end).contains(&minute) {
+            continue;
         }
+        let shared = &mut slots[slot];
+        let (day_index, period) = *shared
+            .local
+            .get_or_insert_with(|| local_day_and_period(minute * 60));
+        shared.chars += counts.chars;
+        if minute >= start {
+            let offset = (minute - start) as usize;
+            schema.hours[offset / 60].add(&counts);
+            schema.buckets[offset / bucket_minutes].add(&counts);
+            minutes[offset] = counts.chars;
+            periods[period] += counts.chars;
+        }
+        let entry = fallback_days
+            .entry(day_index)
+            .or_insert_with(|| DailyRecord {
+                day_index,
+                date: day_index_to_date(day_index).unwrap_or_default(),
+                ..DailyRecord::default()
+            });
+        entry.total.add(&counts);
+        entry.active_minutes += 1;
+        entry.peak_minute_chars = entry.peak_minute_chars.max(counts.chars);
+        entry.periods[period] += counts.chars;
     }
+    schema.activity = compute_activity(&minutes, start, periods);
     valid
 }
 
@@ -564,9 +589,15 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
     let mut notices = vec![];
     let schemas = schemas(store, &mut notices);
     let cache_bytes = store.cache_bytes(&control.ids);
-    let script_matches = store.script_matches();
-    let script_outdated =
-        control.status != Status::Off && script_matches && !store.script_is_latest();
+    let script_outdated = if control.status == Status::Off {
+        false
+    } else if let Some(outdated) = store.script_outdated() {
+        outdated
+    } else {
+        notices
+            .push("统计脚本缺失或与当前版本不一致，请检查 lua/omr_input_statistics.lua。".into());
+        false
+    };
 
     let mut report = Report {
         status: control.status,
@@ -575,6 +606,7 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
         notices,
         start_time: start * 60,
         generated_at: now,
+        today_index: today,
         cache_dir: store.data_dir().display().to_string(),
         cache_bytes,
         bucket_minutes,
@@ -584,13 +616,9 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
         activity: Activity::default(),
         history: HistorySummary::default(),
     };
-    if control.status != Status::Off && !script_matches {
-        report
-            .notices
-            .push("统计脚本缺失或与当前版本不一致，请检查 lua/omr_input_statistics.lua。".into());
-    }
 
-    let mut global_active: BTreeMap<i64, u64> = BTreeMap::new();
+    let mut slots = vec![MinuteSlot::default(); 1440];
+    let mut global_periods = [0; 4];
     let mut global_daily: BTreeMap<i64, DailyRecord> = BTreeMap::new();
 
     for id in control.ids {
@@ -617,16 +645,14 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
         schema.hours.resize(hours, Counts::default());
         schema.buckets.resize(bucket_count, Counts::default());
 
-        let mut schema_active: BTreeMap<i64, u64> = BTreeMap::new();
         let mut fallback_days: BTreeMap<i64, DailyRecord> = BTreeMap::new();
         match store.read_rows(&id, |rows| {
             aggregate(
                 rows,
                 start,
-                &mut schema.hours,
+                schema,
                 bucket_minutes,
-                &mut schema.buckets,
-                &mut schema_active,
+                &mut slots,
                 &mut fallback_days,
             )
         }) {
@@ -641,24 +667,32 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
 
         let mut schema_daily: BTreeMap<i64, DailyRecord> = BTreeMap::new();
         match store.read_daily_rows(&id, |rows| aggregate_daily(rows, today, &mut schema_daily)) {
-            Ok(false) => {
+            Ok(Some(false)) => {
                 report
                     .notices
                     .push(format!("{id} 有不完整的每日历史数据，已跳过。"));
             }
-            Ok(true) => {}
+            Ok(None) if !script_outdated => report.notices.push(format!(
+                "{id} 缺少每日统计文件，暂用最近 24 小时的计数。可运行 oh-my-rime-cli --stats <目录> --upgrade 补建文件。"
+            )),
+            Ok(_) => {}
             Err(err) => report.notices.push(err),
         }
-        // Fallback: if daily file doesn't have a day yet (e.g. legacy v1 script), backfill from 24h rows.
+        // During upgrade a partial v2 day may omit earlier v1 minutes.
+        // The two snapshots overlap, so never sum them.
         for (day_index, rec) in fallback_days {
-            schema_daily.entry(day_index).or_insert(rec);
+            if schema_daily
+                .get(&day_index)
+                .is_none_or(|day| day.total.chars < rec.total.chars)
+            {
+                schema_daily.insert(day_index, rec);
+            }
         }
 
-        schema.activity = compute_activity(&schema_active);
         schema.history = build_history(&schema_daily, today);
 
-        for (&m, &c) in &schema_active {
-            *global_active.entry(m).or_insert(0) += c;
+        for (sum, chars) in global_periods.iter_mut().zip(schema.activity.periods) {
+            *sum += chars;
         }
         for (day_index, rec) in schema_daily {
             global_daily
@@ -677,7 +711,11 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
         report.total.add(&schema.total);
     }
 
-    report.activity = compute_activity(&global_active);
+    let global_active: Vec<u64> = (start..=now / 60)
+        .map(|minute| slots[minute.rem_euclid(1440) as usize].chars)
+        .collect();
+    report.activity = compute_activity(&global_active, start, global_periods);
+    merge_daily_activity(&slots, &mut global_daily);
     report.history = build_history(&global_daily, today);
 
     if report.schemas.iter().any(|s| s.deployed != s.enabled) {
@@ -721,7 +759,7 @@ pub fn run(target: &str, action: Action, ids: Vec<String>, hours: usize) -> Resu
             match action {
                 Action::Pause => store.switch(&mut state, Status::Paused)?,
                 Action::Resume => {
-                    if !store.script_matches() {
+                    if store.script_outdated().is_none() {
                         return Err("统计脚本缺失或已改动，无法恢复".into());
                     }
                     store.switch(&mut state, Status::Active)?;

@@ -108,100 +108,82 @@ local function clear_gap(file, last, key, cap, size)
   end
 end
 
-local function update_minute(file, minute, delta)
-  if file:read(#header) ~= header then return false, delta[1] end
-  local last = tonumber(file:read(16))
-  if not last then return false, delta[1] end
-  if last > 0 and minute < last and last - minute <= 5 then
-    -- Ignore minor NTP backward adjustments instead of wiping 24h counters.
-    return false, 0, true
-  end
-  if last > 0 and (minute < last or minute > last + 1) then
-    clear_gap(file, last, minute, minutes, row_size)
-  end
-  local merged = {}
-  for i = 1, #delta do merged[i] = delta[i] end
-  local is_new_minute = (last ~= minute)
-  if not is_new_minute then
-    assert(file:seek("set", position(minute, minutes, row_size)))
-    local row = file:read(row_size)
-    if row then
-      local values = {}
-      for value in row:gmatch("%d+") do values[#values + 1] = tonumber(value) end
-      if (#values == 11 or #values == 21) and values[1] == minute then
-        for i = 1, #values - 1 do
-          if i == 20 then
-            if values[i + 1] > merged[i] then merged[i] = values[i + 1] end
-          else
-            merged[i] = merged[i] + values[i + 1]
-          end
-        end
-      end
-    end
-  end
-  local line = tostring(minute) .. " " .. table.concat(merged, " ")
-  if #line >= row_size then return false, merged[1], true end
-  if is_new_minute then
-    assert(file:seek("set", #header))
-    assert(file:write(string.format("%015d\n", minute)))
-  end
-  assert(file:seek("set", position(minute, minutes, row_size)))
-  assert(file:write(line, string.rep(" ", row_size - #line - 1), "\n"))
-  return is_new_minute, merged[1], false
+-- Read both headers strictly. A failed read or a missing file must never
+-- create a new counter, truncate an existing file or advance the other ring.
+local function read_last(file)
+  if file:read(#header) ~= header then return end
+  local line = file:read(16)
+  if line and #line == 16 and line:match("^%d+\n$") then return tonumber(line) end
 end
 
-local function update_daily(path, day_index, period, delta, is_new_minute, minute_chars)
-  local file = io.open(path, "r+b")
-  if not file then
-    file = io.open(path, "w+b")
-    if not file then return end
-    file:write(header .. "000000000000000\n")
-    file:seek("set", 0)
+local function read_row(file, key, cap, size)
+  assert(file:seek("set", position(key, cap, size)))
+  local row = file:read(size)
+  if not row or #row ~= size or row:sub(-1) ~= "\n" then return end
+  local values = {}
+  for value in row:gmatch("%d+") do values[#values + 1] = tonumber(value) end
+  if values[1] == key then return values end
+end
+
+local function write_row(file, key, last, cap, size, values)
+  local line = tostring(key) .. " " .. table.concat(values, " ")
+  if #line >= size then return false end
+  if last > 0 and (key < last or key > last + 1) then
+    clear_gap(file, last, key, cap, size)
   end
-  local ok = pcall(function()
-    if file:read(#header) ~= header then return end
-    local last = tonumber(file:read(16))
-    if not last then return end
-    if last > 0 and day_index < last and last - day_index <= 1 then
-      return
+  assert(file:seek("set", position(key, cap, size)))
+  assert(file:write(line, string.rep(" ", size - #line - 1), "\n"))
+  if key ~= last then
+    assert(file:seek("set", #header))
+    assert(file:write(string.format("%015d\n", key)))
+  end
+  return true
+end
+
+local function merge_counts(delta, previous)
+  local merged = {}
+  for i = 1, 19 do merged[i] = delta[i] + (previous[i + 1] or 0) end
+  merged[20] = math.max(delta[20], previous[21] or 0)
+  return merged
+end
+
+local function update_minute(file, minute, delta)
+  local last = read_last(file)
+  if not last then return end
+  -- Ignore minor NTP backward adjustments instead of wiping 24h counters.
+  if minute < last and last - minute <= 5 then return end
+  local merged = delta
+  if last == minute then
+    local previous = read_row(file, minute, minutes, row_size)
+    if previous and (#previous == 11 or #previous == 21) then
+      merged = merge_counts(delta, previous)
     end
-    if last > 0 and (day_index < last or day_index > last + 1) then
-      clear_gap(file, last, day_index, days_cap, daily_row_size)
-    end
-    -- 1..20: counts, 21:active_minutes, 22:peak_minute_chars, 23..26:period_chars[1..4]
-    local merged = {}
-    for i = 1, 20 do merged[i] = delta[i] end
-    merged[21] = 1
-    merged[22] = minute_chars
+  end
+  if write_row(file, minute, last, minutes, row_size, merged) then
+    return merged, minute ~= last
+  end
+end
+
+local function update_daily(file, day_index, period, delta, minute, is_new_minute)
+  local last = read_last(file)
+  if not last or day_index < last then return end
+  local previous = last == day_index and read_row(file, day_index, days_cap, daily_row_size)
+  -- On first deployment in a v1 minute, seed the day with the whole minute.
+  -- Later commits add only the increment, keeping the peak and total consistent.
+  local merged
+  if previous and #previous == 27 then
+    merged = merge_counts(delta, previous)
+    merged[21] = previous[22] + (is_new_minute and 1 or 0)
+    merged[22] = math.max(previous[23], minute[1])
+    for p = 1, 4 do merged[22 + p] = previous[23 + p] end
+    merged[22 + period] = merged[22 + period] + delta[1]
+  else
+    merged = minute
+    merged[21], merged[22] = 1, minute[1]
     merged[23], merged[24], merged[25], merged[26] = 0, 0, 0, 0
-    merged[22 + period] = delta[1]
-    if last == day_index then
-      assert(file:seek("set", position(day_index, days_cap, daily_row_size)))
-      local row = file:read(daily_row_size)
-      if row then
-        local values = {}
-        for value in row:gmatch("%d+") do values[#values + 1] = tonumber(value) end
-        if #values == 27 and values[1] == day_index then
-          for i = 1, 19 do merged[i] = merged[i] + values[i + 1] end
-          if values[21] > merged[20] then merged[20] = values[21] end
-          merged[21] = values[22] + (is_new_minute and 1 or 0)
-          if merged[21] == 0 then merged[21] = 1 end
-          merged[22] = values[23] > minute_chars and values[23] or minute_chars
-          for p = 1, 4 do merged[22 + p] = values[23 + p] + (p == period and delta[1] or 0) end
-        end
-      end
-    end
-    local line = tostring(day_index) .. " " .. table.concat(merged, " ")
-    if #line >= daily_row_size then return end
-    if day_index ~= last then
-      assert(file:seek("set", #header))
-      assert(file:write(string.format("%015d\n", day_index)))
-    end
-    assert(file:seek("set", position(day_index, days_cap, daily_row_size)))
-    assert(file:write(line, string.rep(" ", daily_row_size - #line - 1), "\n"))
-  end)
-  file:close()
-  return ok
+    merged[22 + period] = minute[1]
+  end
+  write_row(file, day_index, last, days_cap, daily_row_size, merged)
 end
 
 local function record(ctx, dir, id, path, daily_path)
@@ -214,15 +196,16 @@ local function record(ctx, dir, id, path, daily_path)
   if not ids or not ("\n" .. ids):find("\n" .. id .. "\n", 1, true) then return end
   local delta = measure(ctx)
   if not delta then return end
+  local now = os.time()
   local file = io.open(path, "r+b")
   if not file then return end
-  local now = os.time()
-  local ok, is_new_minute, minute_chars, skipped = pcall(update_minute, file, math.floor(now / 60), delta)
-  file:close()
-  if ok and not skipped then
-    local day_index, period = local_day_and_period(now)
-    pcall(update_daily, daily_path, day_index, period, delta, is_new_minute, minute_chars)
-  end
+  local ok, minute, is_new = pcall(update_minute, file, math.floor(now / 60), delta)
+  if not file:close() or not ok or not minute then return end
+  local day_index, period = local_day_and_period(now)
+  local daily = io.open(daily_path, "r+b")
+  if not daily then return end
+  pcall(update_daily, daily, day_index, period, delta, minute, is_new)
+  daily:close()
 end
 
 function M.init(env)

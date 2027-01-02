@@ -28,6 +28,9 @@ fn managed_script(script: &[u8]) -> bool {
                 | "6a70cc200f945981951dcfb1488f6c3d1e7e85981600ab1438140c05fc4902e8"
                 | "1b2dd81c140e1362e40b0c8af6962c36e3fb12690413f3db83e431aa8a21d116"
                 | "d36021d5d8fe329e6769f6feb3c471d1c5660a89e3c39c82d931fd4f48407e7c"
+                // First v2 preview.
+                | "e7e90ec16b06568e7f923b531803fff33ccab2aa567c6d1f08483e11bf1589a3"
+                | "af04ed5749ada5ffb8528e272cd3a1949082c305b4ddcfdb22baddab0d8cb804"
         )
 }
 
@@ -216,22 +219,13 @@ impl Store {
         Ok(state)
     }
 
-    pub fn script_matches(&self) -> bool {
-        check_dir(&self.root.join("lua")) == Ok(true)
-            && read(&self.root.join(SCRIPT_PATH), TEXT_LIMIT)
-                .ok()
-                .flatten()
-                .as_deref()
-                .is_some_and(managed_script)
-    }
-
-    pub fn script_is_latest(&self) -> bool {
-        check_dir(&self.root.join("lua")) == Ok(true)
-            && read(&self.root.join(SCRIPT_PATH), TEXT_LIMIT)
-                .ok()
-                .flatten()
-                .as_deref()
-                == Some(SCRIPT)
+    // None means missing or locally edited. Classify a single snapshot.
+    pub fn script_outdated(&self) -> Option<bool> {
+        if !check_dir(&self.root.join("lua")).ok()? {
+            return None;
+        }
+        let script = read(&self.root.join(SCRIPT_PATH), TEXT_LIMIT).ok()??;
+        managed_script(&script).then_some(script != SCRIPT)
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -277,11 +271,10 @@ impl Store {
         &self,
         id: &str,
         read: impl FnOnce(&[u8]) -> bool,
-    ) -> Result<bool, String> {
-        let Some(bytes) = self.daily_counter(id)? else {
-            return Ok(true);
-        };
-        Ok(read(&bytes[HEADER.len()..]))
+    ) -> Result<Option<bool>, String> {
+        Ok(self
+            .daily_counter(id)?
+            .map(|bytes| read(&bytes[HEADER.len()..])))
     }
 
     fn patch(&self, id: &str, install: bool) -> Result<Change, String> {
@@ -436,6 +429,17 @@ impl Store {
             );
         }
         let mut changes = Vec::new();
+        for id in ids {
+            self.counter(id)?;
+            if self.daily_counter(id)?.is_none() {
+                changes.push(Change {
+                    path: self.daily_path(id),
+                    before: None,
+                    after: Some(HEADER.to_vec()),
+                });
+            }
+        }
+        // Publish the new writer only after all of its counters exist.
         if existing != SCRIPT {
             changes.push(Change {
                 path,
@@ -443,20 +447,7 @@ impl Store {
                 after: Some(SCRIPT.to_vec()),
             });
         }
-        for id in ids {
-            let daily = self.daily_path(id);
-            if !daily.try_exists().map_err(|e| e.to_string())? {
-                changes.push(Change {
-                    path: daily,
-                    before: None,
-                    after: Some(HEADER.to_vec()),
-                });
-            }
-        }
-        if !changes.is_empty() {
-            apply(&changes)?;
-        }
-        Ok(())
+        apply(&changes)
     }
 
     pub fn switch(&self, state: &mut Control, status: Status) -> Result<(), String> {
@@ -513,11 +504,7 @@ impl Store {
                 });
             }
             let daily = self.daily_path(id);
-            let daily_before = if daily.try_exists().map_err(|e| e.to_string())? {
-                self.daily_counter(id)?
-            } else {
-                None
-            };
+            let daily_before = self.daily_counter(id)?;
             if daily_before.is_some() || !uninstall {
                 changes.push(Change {
                     path: daily,

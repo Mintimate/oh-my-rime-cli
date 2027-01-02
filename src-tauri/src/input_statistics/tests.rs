@@ -59,6 +59,18 @@ impl Fixture {
         let row = format!("{minute} {counts}");
         writeln!(file, "{row:<127}").unwrap();
     }
+    fn daily(&self, id: &str, day: i64, counts: &str) {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(self.data.join(format!("daily-{id}.bin")))
+            .unwrap();
+        file.seek(SeekFrom::Start(
+            21 + (day % 365) as u64 * DAILY_ROW_SIZE as u64,
+        ))
+        .unwrap();
+        let row = format!("{day} {counts}");
+        writeln!(file, "{row:<191}").unwrap();
+    }
     fn report(&self, hours: usize, minute: i64) -> Report {
         inspect(
             &Store::open(self.root.to_str().unwrap()).unwrap(),
@@ -212,6 +224,7 @@ fn user_edits_to_the_script_block_resume_and_uninstall() {
     let mut edited = fs::read(&script).unwrap();
     edited.extend_from_slice(b"-- local edit\n");
     fs::write(&script, &edited).unwrap();
+    assert!(f.op(Action::Upgrade, &[]).is_err());
     assert!(f.op(Action::Uninstall, &[]).is_err());
     assert!(f.op(Action::Resume, &[]).is_err());
     assert_eq!(f.op(Action::Report, &[]).unwrap().status, Status::Paused);
@@ -343,9 +356,101 @@ fn lua_counters_match_rust_reader_when_lua_available() {
     assert!(report.history.total_days_active >= 1);
     let data = fs::read(f.data.join("stats-a.bin")).unwrap();
     assert!(data.iter().all(u8::is_ascii));
+    let daily = fs::read(f.data.join("daily-a.bin")).unwrap();
     f.op(Action::Pause, &[]).unwrap();
     execute();
     assert_eq!(fs::read(f.data.join("stats-a.bin")).unwrap(), data);
+    assert_eq!(fs::read(f.data.join("daily-a.bin")).unwrap(), daily);
+
+    // A running v1 instance may have written choices in the minute of redeployment.
+    f.op(Action::Clear, &[]).unwrap();
+    fs::write(f.data.join("stats-a.bin"), b"OMR1\n000000000002879\n").unwrap();
+    f.row("a", 2879, "2 2 0 0 1 0 0 0 1 0");
+    f.op(Action::Resume, &[]).unwrap();
+    execute();
+    let mixed = f.report(24, 2880);
+    assert_eq!(mixed.total.chars, 30);
+    assert_eq!(mixed.total.choices, 5);
+    assert_eq!(mixed.total.first, 2);
+    assert_eq!(mixed.total.src_user, 1);
+    assert_eq!(mixed.history.all_time_chars, 30);
+    assert!(!mixed.notices.iter().any(|n| n.contains("不完整")));
+
+    // An in-flight notifier must not recreate counters after removal.
+    fs::remove_file(f.data.join("daily-a.bin")).unwrap();
+    execute();
+    assert!(!f.data.join("daily-a.bin").exists());
+    assert!(f
+        .report(24, 2880)
+        .notices
+        .iter()
+        .any(|n| n.contains("--upgrade")));
+    f.op(Action::Upgrade, &[]).unwrap();
+    fs::write(f.data.join("stats-a.bin"), b"invalid").unwrap();
+    execute();
+    assert_eq!(fs::metadata(f.data.join("daily-a.bin")).unwrap().len(), 21);
+}
+
+const DAILY_SAMPLE: &str = "12 10 1 1 0 2 1 1 4 3 1 0 0 2 1 1 0 0 0 5 3 6 0 4 8 0";
+
+#[test]
+fn damaged_daily_counters_do_not_break_the_report() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    let now = 20_000 * 1440;
+    let (today, _) = local_day_and_period(now * 60);
+    f.daily("a", today, DAILY_SAMPLE);
+    f.daily("a", i64::MAX, DAILY_SAMPLE);
+    f.daily(
+        "a",
+        today - 1,
+        &DAILY_SAMPLE.replace("0 4 8 0", "0 18446744073709551615 8 0"),
+    );
+    f.daily("a", today - 2, &DAILY_SAMPLE.replace("3 6 0", "9 6 0"));
+    let report = f.report(24, now);
+    assert_eq!(report.history.all_time_chars, 12);
+    assert!(report.notices.iter().any(|n| n.contains("每日历史")));
+}
+
+#[test]
+fn hourly_filter_does_not_shorten_legacy_history_or_bridge_inactive_minutes() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a", "b"]).unwrap();
+    let now = 20_000 * 1440 + 720;
+    for m in [now - 1440 + 1, now - 2, now] {
+        f.row("a", m, "1 1 0 0 1 0 0 0 1 1");
+    }
+    f.row("b", now, "1 1 0 0 1 0 0 0 1 1");
+    let r = f.report(1, now);
+    assert_eq!(r.total.chars, 3);
+    assert_eq!(r.activity.active_minutes, 2);
+    assert_eq!(r.activity.peak_minute_chars, 2);
+    assert_eq!(r.activity.longest_streak_minutes, 1);
+    assert_eq!(r.activity.periods.iter().sum::<u64>(), 3);
+    assert_eq!(r.history.all_time_chars, 4);
+    assert_eq!(
+        r.history.days.iter().map(|d| d.active_minutes).sum::<u64>(),
+        3
+    );
+    assert_eq!(r.history.days.last().unwrap().peak_minute_chars, 2);
+    assert!(!r.history.days.last().unwrap().activity_by_schema);
+    assert_eq!(r.history, f.report(24, now).history);
+}
+
+#[test]
+fn upgrade_validates_existing_daily_files_before_writing() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a", "b"]).unwrap();
+    f.op(Action::Pause, &[]).unwrap();
+    fs::remove_file(f.data.join("daily-a.bin")).unwrap();
+    fs::write(f.data.join("daily-b.bin"), "other data").unwrap();
+    assert!(f.op(Action::Upgrade, &[]).is_err());
+    assert!(!f.data.join("daily-a.bin").exists());
+    assert_eq!(fs::read(f.data.join("daily-b.bin")).unwrap(), b"other data");
+    fs::remove_file(f.data.join("daily-b.bin")).unwrap();
+    assert_eq!(f.op(Action::Upgrade, &[]).unwrap().status, Status::Paused);
+    assert!(f.data.join("daily-a.bin").exists());
+    assert!(f.data.join("daily-b.bin").exists());
 }
 
 #[test]
@@ -355,25 +460,9 @@ fn v2_daily_rows_and_streaks_aggregate_across_schemas() {
     let now = 20_000 * 86_400 + 43_200; // day ~20000
     let (today, _) = local_day_and_period(now);
 
-    let write_daily = |id: &str, day: i64, row: &str| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .open(f.data.join(format!("daily-{id}.bin")))
-            .unwrap();
-        use storage::DAILY_ROW_SIZE;
-        file.seek(SeekFrom::Start(
-            21 + (day % 365) as u64 * DAILY_ROW_SIZE as u64,
-        ))
-        .unwrap();
-        let line = format!("{day} {row}");
-        writeln!(file, "{line:<191}").unwrap();
-    };
-
-    // 20 counts + active_minutes + peak_minute_chars + 4 periods
-    let sample = "12 10 1 1 0 2 1 1 4 3 1 0 0 2 1 1 0 0 0 5 3 6 0 4 8 0";
-    write_daily("a", today - 2, sample);
-    write_daily("a", today - 1, sample);
-    write_daily("b", today, sample);
+    f.daily("a", today - 2, DAILY_SAMPLE);
+    f.daily("a", today - 1, DAILY_SAMPLE);
+    f.daily("b", today, DAILY_SAMPLE);
 
     let report = inspect(&Store::open(f.root.to_str().unwrap()).unwrap(), 24, now).unwrap();
     assert_eq!(report.history.total_days_active, 3);
@@ -381,6 +470,11 @@ fn v2_daily_rows_and_streaks_aggregate_across_schemas() {
     assert_eq!(report.history.all_time_chars, 36);
     assert_eq!(report.history.best_day_chars, 12);
     assert_eq!(report.history.periods, [0, 12, 24, 0]);
+    f.daily("b", today - 2, DAILY_SAMPLE);
+    let report = f.report(6, now / 60);
+    assert!(report.history.days[0].activity_by_schema);
+    assert_eq!(report.history.days[0].active_minutes, 6);
+    assert_eq!(report.history.days[0].peak_minute_chars, 6);
 }
 
 #[test]
