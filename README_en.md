@@ -103,6 +103,8 @@ oh-my-rime-cli --stats ~/Library/Rime --hours 24 --json
 
 Replace the example path with your Rime user directory. Repeat `--schema` to select multiple schemas. Use `--hours` to select 1–24 hours of detail. Append `--pause`, `--resume`, or `--clear` to `--stats <directory>` to pause, resume, or erase counters for all selected schemas. Append `--uninstall` to delete counters, remove the script and undo OMR's patch entries. Redeploy after uninstalling.
 
+Use **管理方案** to change the selected schemas or **修复补丁** to restore missing patch entries. On the CLI, check the current list with `--stats <directory>`, then pass the **complete list** to `--configure`, repeating `--schema` for each schema to keep or add. **Omitting an enabled schema removes its patch and permanently deletes its minute and daily counters.** The pause setting and retained schemas’ counters are preserved. Redeploy Rime after saving.
+
 To upgrade an earlier version, click **升级脚本** or run `oh-my-rime-cli --stats ~/Library/Rime --upgrade`, then redeploy Rime. Upgrades preserve minute counts and the pause setting. The new script starts collecting daily totals after deployment. Older minute counts can fill gaps for up to 24 hours.
 
 Only explicit installation adds `lua/omr_input_statistics.lua` and changes selected `*.custom.yaml` files. The extension stores 24 hours of minute counts and up to 365 days of daily totals per schema in a sibling directory such as `~/Library/Rime.omr-stats`. It saves no text, Pinyin or keystrokes and sends no data to OMR servers. Exclude that directory from any external sync tool. Old slots expire from reports and are overwritten as typing continues. Clear the counters for immediate removal.
