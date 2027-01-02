@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowUpCircle,
@@ -26,84 +26,22 @@ import { DirectoryToolbar, type DirectoryProps } from "./DirectoryToolbar";
 import { renderStatisticsCardPng } from "./input-statistics-card";
 import "./input-statistics.css";
 
-type Counts = {
-  chars: number;
-  han: number;
-  letters: number;
-  digits: number;
-  lengths: [number, number, number, number];
-  commits: number;
-  choices: number;
-  first: number;
-  rank23?: number;
-  rank45?: number;
-  rankPage?: number;
-  srcPhrase?: number;
-  srcUser?: number;
-  srcSentence?: number;
-  cjkPunct?: number;
-  asciiPunct?: number;
-  emoji?: number;
-  maxLen?: number;
-};
-
-type Activity = {
-  activeMinutes: number;
-  peakMinuteChars: number;
-  peakMinuteTime?: number | null;
-  longestStreakMinutes: number;
-};
-
-type DailyRecord = {
-  dayIndex: number;
-  date: string;
-  total: Counts;
-  activeMinutes: number;
-  peakMinuteChars: number;
-  periods: [number, number, number, number];
-};
-
-type HistorySummary = {
-  days: DailyRecord[];
-  streakDays: number;
-  totalDaysActive: number;
-  bestDayChars: number;
-  bestDayDate?: string | null;
-  allTimeChars: number;
-  allTimeCommits: number;
-  periods: [number, number, number, number];
-};
-
-type Series = {
-  total: Counts;
-  hours: Counts[];
-  buckets?: Counts[];
-  activity?: Activity;
-  history?: HistorySummary;
-};
-
-type Schema = Series & {
-  id: string;
-  name: string;
-  enabled: boolean;
-  deployed: boolean;
-};
-
-type Report = Series & {
-  startTime: number;
-  generatedAt: number;
-  cacheDir?: string;
-  cacheBytes?: number;
-  scriptOutdated?: boolean;
-  bucketMinutes?: number;
-  status: "off" | "active" | "paused";
-  schemas: Schema[];
-  notices: string[];
-};
+import {
+  choiceRanks,
+  dayIndexToDateStr,
+  statisticsRange,
+  validReport,
+  type Counts,
+  type DailyRecord,
+  type HistorySummary,
+  type PlotItem,
+  type RangeKey,
+  type Report,
+  type Schema,
+} from "./input-statistics-report";
 
 type Action = "enable" | "pause" | "resume" | "clear" | "uninstall" | "upgrade";
 type Run = (action: Action, schemas?: string[]) => void;
-type RangeKey = "6h" | "12h" | "24h" | "7d" | "30d";
 type ChartMetric = "chars" | "firstRate" | "commits";
 
 const RANGE_OPTIONS: { key: RangeKey; label: string; hours?: number }[] = [
@@ -113,45 +51,6 @@ const RANGE_OPTIONS: { key: RangeKey; label: string; hours?: number }[] = [
   { key: "7d", label: "7天" },
   { key: "30d", label: "30天" },
 ];
-
-const EMPTY_COUNTS: Counts = {
-  chars: 0,
-  han: 0,
-  letters: 0,
-  digits: 0,
-  lengths: [0, 0, 0, 0],
-  commits: 0,
-  choices: 0,
-  first: 0,
-  rank23: 0,
-  rank45: 0,
-  rankPage: 0,
-  srcPhrase: 0,
-  srcUser: 0,
-  srcSentence: 0,
-  cjkPunct: 0,
-  asciiPunct: 0,
-  emoji: 0,
-  maxLen: 0,
-};
-
-const EMPTY_ACTIVITY: Activity = {
-  activeMinutes: 0,
-  peakMinuteChars: 0,
-  peakMinuteTime: null,
-  longestStreakMinutes: 0,
-};
-
-const EMPTY_HISTORY: HistorySummary = {
-  days: [],
-  streakDays: 0,
-  totalDaysActive: 0,
-  bestDayChars: 0,
-  bestDayDate: null,
-  allTimeChars: 0,
-  allTimeCommits: 0,
-  periods: [0, 0, 0, 0],
-};
 
 const number = (n: number) => n.toLocaleString("zh-CN");
 const compactAxis = (n: number) =>
@@ -168,14 +67,6 @@ const formatDuration = (minutes: number) => {
   const m = minutes % 60;
   return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
 };
-const time = (seconds: number, day = false) =>
-  new Date(seconds * 1000).toLocaleString("zh-CN", {
-    ...(day ? { month: "2-digit", day: "2-digit" } : {}),
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-
 const groups = ["汉字", "英文字母", "数字", "其他"];
 const split4 = (row: Counts) => [
   row.han,
@@ -183,64 +74,6 @@ const split4 = (row: Counts) => [
   row.digits,
   Math.max(0, row.chars - row.han - row.letters - row.digits),
 ];
-
-function addCounts(a: Counts, b: Counts): Counts {
-  return {
-    chars: a.chars + b.chars,
-    han: a.han + b.han,
-    letters: a.letters + b.letters,
-    digits: a.digits + b.digits,
-    lengths: [
-      a.lengths[0] + b.lengths[0],
-      a.lengths[1] + b.lengths[1],
-      a.lengths[2] + b.lengths[2],
-      a.lengths[3] + b.lengths[3],
-    ],
-    commits: a.commits + b.commits,
-    choices: a.choices + b.choices,
-    first: a.first + b.first,
-    rank23: (a.rank23 ?? 0) + (b.rank23 ?? 0),
-    rank45: (a.rank45 ?? 0) + (b.rank45 ?? 0),
-    rankPage: (a.rankPage ?? 0) + (b.rankPage ?? 0),
-    srcPhrase: (a.srcPhrase ?? 0) + (b.srcPhrase ?? 0),
-    srcUser: (a.srcUser ?? 0) + (b.srcUser ?? 0),
-    srcSentence: (a.srcSentence ?? 0) + (b.srcSentence ?? 0),
-    cjkPunct: (a.cjkPunct ?? 0) + (b.cjkPunct ?? 0),
-    asciiPunct: (a.asciiPunct ?? 0) + (b.asciiPunct ?? 0),
-    emoji: (a.emoji ?? 0) + (b.emoji ?? 0),
-    maxLen: Math.max(a.maxLen ?? 0, b.maxLen ?? 0),
-  };
-}
-
-function localDayIndex(date: Date): number {
-  const utc = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-  return Math.floor(utc / 86400000);
-}
-
-function dayIndexToDateStr(dayIndex: number): string {
-  const d = new Date(dayIndex * 86400000);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function dayIndexToShortStr(dayIndex: number): string {
-  const d = new Date(dayIndex * 86400000);
-  return `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}`;
-}
-
-function hasExtendedChoiceData(c: Counts): boolean {
-  return (
-    (c.rank23 ?? 0) +
-      (c.rank45 ?? 0) +
-      (c.rankPage ?? 0) +
-      (c.srcPhrase ?? 0) +
-      (c.srcUser ?? 0) +
-      (c.srcSentence ?? 0) >
-    0
-  );
-}
 
 function buildComposition(c: Counts) {
   const cjkP = c.cjkPunct ?? 0;
@@ -253,20 +86,86 @@ function buildComposition(c: Counts) {
   );
   if (hasDetailed) {
     return [
-      { key: "han", label: "汉字", value: c.han, color: "var(--stats-han)", hex: "#3976df" },
-      { key: "letters", label: "英文", value: c.letters, color: "var(--stats-letter)", hex: "#24ac90" },
-      { key: "digits", label: "数字", value: c.digits, color: "var(--stats-digit)", hex: "#9475d7" },
-      { key: "cjkP", label: "中文标点", value: cjkP, color: "var(--stats-cjk-punct)", hex: "#e5933a" },
-      { key: "asciiP", label: "英文标点", value: asciiP, color: "var(--stats-ascii-punct)", hex: "#df6b8f" },
-      { key: "emoji", label: "Emoji", value: emoji, color: "var(--stats-emoji)", hex: "#eab308" },
-      { key: "other", label: "其他", value: other, color: "var(--stats-other)", hex: "#a2afc6" },
+      {
+        key: "han",
+        label: "汉字",
+        value: c.han,
+        color: "var(--stats-han)",
+        hex: "#3976df",
+      },
+      {
+        key: "letters",
+        label: "英文",
+        value: c.letters,
+        color: "var(--stats-letter)",
+        hex: "#24ac90",
+      },
+      {
+        key: "digits",
+        label: "数字",
+        value: c.digits,
+        color: "var(--stats-digit)",
+        hex: "#9475d7",
+      },
+      {
+        key: "cjkP",
+        label: "中文标点",
+        value: cjkP,
+        color: "var(--stats-cjk-punct)",
+        hex: "#e5933a",
+      },
+      {
+        key: "asciiP",
+        label: "英文标点",
+        value: asciiP,
+        color: "var(--stats-ascii-punct)",
+        hex: "#df6b8f",
+      },
+      {
+        key: "emoji",
+        label: "Emoji",
+        value: emoji,
+        color: "var(--stats-emoji)",
+        hex: "#eab308",
+      },
+      {
+        key: "other",
+        label: "其他",
+        value: other,
+        color: "var(--stats-other)",
+        hex: "#a2afc6",
+      },
     ];
   }
   return [
-    { key: "han", label: "汉字", value: c.han, color: "var(--stats-han)", hex: "#3976df" },
-    { key: "letters", label: "英文字母", value: c.letters, color: "var(--stats-letter)", hex: "#24ac90" },
-    { key: "digits", label: "数字", value: c.digits, color: "var(--stats-digit)", hex: "#9475d7" },
-    { key: "other", label: "其他", value: other, color: "var(--stats-other)", hex: "#a2afc6" },
+    {
+      key: "han",
+      label: "汉字",
+      value: c.han,
+      color: "var(--stats-han)",
+      hex: "#3976df",
+    },
+    {
+      key: "letters",
+      label: "英文字母",
+      value: c.letters,
+      color: "var(--stats-letter)",
+      hex: "#24ac90",
+    },
+    {
+      key: "digits",
+      label: "数字",
+      value: c.digits,
+      color: "var(--stats-digit)",
+      hex: "#9475d7",
+    },
+    {
+      key: "other",
+      label: "其他",
+      value: other,
+      color: "var(--stats-other)",
+      hex: "#a2afc6",
+    },
   ];
 }
 
@@ -329,7 +228,7 @@ function Setup({
         <div>
           <h2>全方位了解你的 Rime 输入习惯</h2>
           <p>
-            查看实时打字速度、字符构成、候选翻页率、词源占比、时段画像与年度输入热力图。OMR
+            查看活跃分钟均速、字符构成、候选位分布、词源占比、时段画像与近半年输入热力图。OMR
             关闭后也能持续统计。
           </p>
         </div>
@@ -382,7 +281,8 @@ function Setup({
         <div>
           <strong>数据完全留在本机</strong>
           <p>
-            仅保存分钟与按天分类计数，绝不保存原文、拼音、按键或单次上屏时间，也不上传数据。数据保存在
+            仅保存最近 24 小时的分钟计数和最多 365
+            天的每日汇总，绝不保存原文、拼音、按键或单次上屏时间，也不上传数据。数据保存在
             Rime 用户目录旁以 .omr-stats 结尾的文件夹，可随时暂停或清空。
           </p>
           <p>
@@ -403,14 +303,6 @@ function Setup({
   );
 }
 
-type PlotItem = {
-  key: string;
-  axisLabel: string;
-  rangeLabel: string;
-  counts: Counts;
-  activeMinutes?: number;
-};
-
 function TrendChart({
   items,
   metric,
@@ -428,13 +320,16 @@ function TrendChart({
       return row.choices > 0 ? (100 * row.first) / row.choices : 0;
     return row.chars;
   };
-  const peak = items.reduce(
-    (best, item, i) => (valueOf(item.counts) > valueOf(items[best].counts) ? i : best),
-    0,
-  );
+  const peak = items.reduce((best, item, i) => {
+    if (metric === "firstRate" && !item.counts.choices) return best;
+    return best === -1 || valueOf(item.counts) > valueOf(items[best].counts)
+      ? i
+      : best;
+  }, -1);
   const [picked, setPicked] = useState<number | null>(null);
   const index = picked !== null && picked < items.length ? picked : peak;
-  const maximum = items.length ? valueOf(items[peak].counts) : 0;
+  const maximum = peak >= 0 ? valueOf(items[peak].counts) : 0;
+  const hasData = metric === "firstRate" ? peak >= 0 : maximum > 0;
 
   let top = 100;
   if (metric !== "firstRate") {
@@ -445,7 +340,11 @@ function TrendChart({
     top = Math.max(2, Math.ceil(maximum / (2 * step)) * 2 * step);
   }
   const labelStride =
-    items.length <= 7 ? 1 : items.length <= 16 ? 2 : Math.ceil(items.length / 8);
+    items.length <= 7
+      ? 1
+      : items.length <= 16
+        ? 2
+        : Math.ceil(items.length / 8);
 
   const selected = items[index];
   return (
@@ -456,7 +355,7 @@ function TrendChart({
           {title}
         </h3>
         <div className="stats-chart-right">
-          {maximum > 0 && selected && (
+          {hasData && selected && (
             <span className="stats-peak">
               峰值 {items[peak].axisLabel} ·{" "}
               {metric === "firstRate"
@@ -466,7 +365,11 @@ function TrendChart({
                   : `${number(maximum)} 字符`}
             </span>
           )}
-          <div className="stats-metric-switch" role="group" aria-label="图表指标">
+          <div
+            className="stats-metric-switch"
+            role="group"
+            aria-label="图表指标"
+          >
             {(
               [
                 ["chars", "字符"],
@@ -486,7 +389,7 @@ function TrendChart({
           </div>
         </div>
       </div>
-      {maximum > 0 ? (
+      {hasData ? (
         <>
           <div className="stats-plot">
             {[0, 1, 2].map((n) => (
@@ -523,7 +426,9 @@ function TrendChart({
                   ) : val > 0 ? (
                     <i
                       className={
-                        metric === "firstRate" ? "stats-color-1" : "stats-color-0"
+                        metric === "firstRate"
+                          ? "stats-color-1"
+                          : "stats-color-0"
                       }
                       style={{ height: (val / top) * 100 + "%" }}
                     />
@@ -569,7 +474,9 @@ function TrendChart({
       ) : (
         <div className="stats-empty">
           <Keyboard size={22} />
-          此时段暂无上屏记录。使用已开启的方案输入后，点击「刷新报告」。
+          {metric === "firstRate"
+            ? "此时段暂无单段中文选词样本。"
+            : "此时段暂无上屏记录。使用已开启的方案输入后，点击「刷新报告」。"}
         </div>
       )}
     </>
@@ -620,34 +527,50 @@ function CompositionBar({ total }: { total: Counts }) {
 function DeepInsights({
   total,
   periods,
-  schemas,
-  selectedSchemaId,
+  shares,
   scriptOutdated,
 }: {
   total: Counts;
   periods: [number, number, number, number];
-  schemas: Schema[];
-  selectedSchemaId: string;
+  shares: { id: string; name: string; chars: number }[];
   scriptOutdated: boolean;
 }) {
-  const extended = hasExtendedChoiceData(total);
+  const { samples, first, laterPercent } = choiceRanks(total);
   const rankItems = [
-    { label: "首选 (第 1 位)", value: total.first, color: "var(--stats-han)" },
-    { label: "次选 (2–3 位)", value: total.rank23 ?? 0, color: "var(--stats-letter)" },
-    { label: "靠后 (4–5 位)", value: total.rank45 ?? 0, color: "var(--stats-digit)" },
-    { label: "翻页 (6+ 位)", value: total.rankPage ?? 0, color: "var(--stats-cjk-punct)" },
+    { label: "首选 (第 1 位)", value: first, color: "var(--stats-han)" },
+    {
+      label: "次选 (2–3 位)",
+      value: total.rank23 ?? 0,
+      color: "var(--stats-letter)",
+    },
+    {
+      label: "靠后 (4–5 位)",
+      value: total.rank45 ?? 0,
+      color: "var(--stats-digit)",
+    },
+    {
+      label: "第 6 位及以后",
+      value: total.rankPage ?? 0,
+      color: "var(--stats-cjk-punct)",
+    },
   ];
-  const pageTurnRate =
-    extended && total.choices > 0
-      ? ((100 * (total.rankPage ?? 0)) / total.choices).toFixed(1)
-      : null;
-
   const sourceItems = [
-    { label: "系统词库", value: total.srcPhrase ?? 0, color: "var(--stats-han)" },
-    { label: "用户自造词", value: total.srcUser ?? 0, color: "var(--stats-letter)" },
-    { label: "整句组词", value: total.srcSentence ?? 0, color: "var(--stats-digit)" },
+    {
+      label: "系统词库",
+      value: total.srcPhrase ?? 0,
+      color: "var(--stats-han)",
+    },
+    {
+      label: "用户自造词",
+      value: total.srcUser ?? 0,
+      color: "var(--stats-letter)",
+    },
+    {
+      label: "整句组词",
+      value: total.srcSentence ?? 0,
+      color: "var(--stats-digit)",
+    },
   ];
-  const sourceTotal = sourceItems.reduce((s, x) => s + x.value, 0);
 
   const periodLabels = [
     { label: "凌晨 0–6", tag: "熬夜输出" },
@@ -661,9 +584,7 @@ function DeepInsights({
     0,
   );
 
-  const enabledSchemas = schemas.filter((s) => s.enabled);
-  const showSchemaShare = !selectedSchemaId && enabledSchemas.length > 1;
-  const schemaTotalChars = enabledSchemas.reduce((s, x) => s + x.total.chars, 0);
+  const schemaTotalChars = shares.reduce((s, x) => s + x.chars, 0);
 
   return (
     <div className="stats-two-col">
@@ -673,16 +594,16 @@ function DeepInsights({
             <Target size={16} />
             选词效率与来源
           </h3>
-          {pageTurnRate !== null && (
-            <span className="stats-pill">翻页率 {pageTurnRate}%</span>
+          {laterPercent !== null && (
+            <span className="stats-pill">第 6 位及以后占 {laterPercent}%</span>
           )}
         </div>
         {total.choices > 0 ? (
-          extended ? (
+          samples > 0 ? (
             <>
               <div className="stats-bars-list">
                 {rankItems.map((item) => {
-                  const pct = (item.value / total.choices) * 100;
+                  const pct = (item.value / samples) * 100;
                   return (
                     <div key={item.label} className="stats-bar-item">
                       <div className="stats-bar-meta">
@@ -703,37 +624,35 @@ function DeepInsights({
                   );
                 })}
               </div>
-              {sourceTotal > 0 && (
-                <div className="stats-subsection">
-                  <div className="stats-row">
-                    <h4>词源构成</h4>
-                    <span>单段中文选词 {number(sourceTotal)} 次</span>
-                  </div>
-                  <div className="stats-stacked-bar">
-                    {sourceItems.map(
-                      (s) =>
-                        s.value > 0 && (
-                          <span
-                            key={s.label}
-                            style={{
-                              width: `${(s.value / sourceTotal) * 100}%`,
-                              background: s.color,
-                            }}
-                          />
-                        ),
-                    )}
-                  </div>
-                  <div className="stats-legend">
-                    {sourceItems.map((s) => (
-                      <span key={s.label}>
-                        <i style={{ background: s.color }} />
-                        {s.label}
-                        <b>{((s.value / sourceTotal) * 100).toFixed(1)}%</b>
-                      </span>
-                    ))}
-                  </div>
+              <div className="stats-subsection">
+                <div className="stats-row">
+                  <h4>词源构成</h4>
+                  <span>新版样本 {number(samples)} 次</span>
                 </div>
-              )}
+                <div className="stats-stacked-bar">
+                  {sourceItems.map(
+                    (s) =>
+                      s.value > 0 && (
+                        <span
+                          key={s.label}
+                          style={{
+                            width: `${(s.value / samples) * 100}%`,
+                            background: s.color,
+                          }}
+                        />
+                      ),
+                  )}
+                </div>
+                <div className="stats-legend">
+                  {sourceItems.map((s) => (
+                    <span key={s.label}>
+                      <i style={{ background: s.color }} />
+                      {s.label}
+                      <b>{((s.value / samples) * 100).toFixed(1)}%</b>
+                    </span>
+                  ))}
+                </div>
+              </div>
             </>
           ) : (
             <div className="stats-upgrade-hint">
@@ -743,7 +662,7 @@ function DeepInsights({
               </p>
               <p>
                 {scriptOutdated
-                  ? "升级至新版统计脚本并重新部署 Rime 后，可解锁候选位分布、翻页率与系统词库 / 用户词 / 整句来源占比。"
+                  ? "升级至新版统计脚本并重新部署 Rime 后，可解锁候选位分布与系统词库 / 用户词 / 整句来源占比。"
                   : "已开启新版脚本，重新部署 Rime 并开始新输入后将展示候选位与词源构成。"}
               </p>
             </div>
@@ -813,7 +732,7 @@ function DeepInsights({
           )}
         </div>
 
-        {showSchemaShare && schemaTotalChars > 0 && (
+        {schemaTotalChars > 0 && (
           <div className="stats-subsection">
             <div className="stats-row">
               <h4>
@@ -821,13 +740,11 @@ function DeepInsights({
               </h4>
             </div>
             <div className="stats-legend">
-              {enabledSchemas.map((s, idx) => (
+              {shares.map((s, idx) => (
                 <span key={s.id}>
                   <i className={`stats-color-${idx % 4}`} />
                   {s.name}
-                  <b>
-                    {((s.total.chars / schemaTotalChars) * 100).toFixed(1)}%
-                  </b>
+                  <b>{((s.chars / schemaTotalChars) * 100).toFixed(1)}%</b>
                 </span>
               ))}
             </div>
@@ -838,14 +755,13 @@ function DeepInsights({
   );
 }
 
-function HeatmapCard({
+const HeatmapCard = memo(function HeatmapCard({
   history,
-  generatedAt,
+  todayIdx,
 }: {
   history: HistorySummary;
-  generatedAt: number;
+  todayIdx: number;
 }) {
-  const todayIdx = localDayIndex(new Date(generatedAt * 1000));
   const dayMap = useMemo(() => {
     const map = new Map<number, DailyRecord>();
     for (const d of history.days) map.set(d.dayIndex, d);
@@ -858,13 +774,19 @@ function HeatmapCard({
   const totalCols = 26;
   const startIdx = endIdx - totalCols * 7 + 1;
 
-  const nonZeroChars = history.days
-    .map((d) => d.total.chars)
-    .filter((n) => n > 0)
-    .sort((a, b) => a - b);
+  const nonZeroChars = useMemo(
+    () =>
+      history.days
+        .map((d) => d.total.chars)
+        .filter((n) => n > 0)
+        .sort((a, b) => a - b),
+    [history.days],
+  );
   const q = (p: number) =>
     nonZeroChars.length
-      ? nonZeroChars[Math.min(nonZeroChars.length - 1, Math.floor(nonZeroChars.length * p))]
+      ? nonZeroChars[
+          Math.min(nonZeroChars.length - 1, Math.floor(nonZeroChars.length * p))
+        ]
       : 0;
   const t1 = Math.max(1, q(0.25));
   const t2 = Math.max(t1 + 1, q(0.55));
@@ -954,6 +876,7 @@ function HeatmapCard({
                   style={{ gridColumn: col + 1, gridRow: row + 1 }}
                   aria-label={`${dayIndexToDateStr(dayIdx)}，${chars} 字符`}
                   onMouseEnter={() => !future && setPickedDay(dayIdx)}
+                  onFocus={() => setPickedDay(dayIdx)}
                   onClick={() => !future && setPickedDay(dayIdx)}
                 />
               );
@@ -974,7 +897,8 @@ function HeatmapCard({
             </span>
             {activeRec.activeMinutes > 0 && (
               <span>
-                活跃 <b>{formatDuration(activeRec.activeMinutes)}</b>
+                {activeRec.activityBySchema ? "各方案活跃合计" : "活跃"}{" "}
+                <b>{formatDuration(activeRec.activeMinutes)}</b>
               </span>
             )}
             {activeRec.total.choices > 0 && (
@@ -1014,13 +938,13 @@ function HeatmapCard({
           </strong>
         </div>
         <div>
-          <span>历史累计</span>
+          <span>近 365 天累计</span>
           <strong>{compactAxis(history.allTimeChars)} 字</strong>
         </div>
       </div>
     </section>
   );
-}
+});
 
 function Dashboard({
   report,
@@ -1028,6 +952,7 @@ function Dashboard({
   onRangeChange,
   filter,
   onFilterChange,
+  onExportImage,
   desktop,
   disabled,
 }: {
@@ -1036,21 +961,16 @@ function Dashboard({
   onRangeChange: (r: RangeKey) => void;
   filter: string;
   onFilterChange: (id: string) => void;
+  onExportImage: () => void;
   desktop: boolean;
   disabled: boolean;
 }) {
   const [metric, setMetric] = useState<ChartMetric>("chars");
-  const enabled = report.schemas.filter((s) => s.enabled);
-  const selected = enabled.find((s) => s.id === filter);
-  const series = selected ?? report;
-  const history = series.history ?? EMPTY_HISTORY;
-  const todayIdx = localDayIndex(new Date(report.generatedAt * 1000));
-
-  const isDailyRange = range === "7d" || range === "30d";
-  const dailyWindow = range === "7d" ? 7 : 30;
-
-  // Build data for current range
   const {
+    enabled,
+    selected,
+    history,
+    todayIdx,
     rangeTitle,
     rangeSubtitle,
     total,
@@ -1060,91 +980,12 @@ function Dashboard({
     plotItems,
     chartTitle,
     periods,
-  } = useMemo(() => {
-    if (!isDailyRange) {
-      const bucketMins = report.bucketMinutes ?? 60;
-      const buckets =
-        series.buckets && series.buckets.length > 0
-          ? series.buckets
-          : series.hours;
-      const at = (i: number) => report.startTime + i * bucketMins * 60;
-      const items: PlotItem[] = buckets.map((counts, i) => ({
-        key: String(at(i)),
-        axisLabel: time(at(i)),
-        rangeLabel: `${time(at(i), true)} – ${time(Math.min(at(i + 1), report.generatedAt))}`,
-        counts,
-      }));
-      const act = series.activity ?? EMPTY_ACTIVITY;
-      // Approximate 24h periods from history or hourly buckets
-      const p: [number, number, number, number] = [0, 0, 0, 0];
-      series.hours.forEach((row, i) => {
-        const h = new Date((report.startTime + i * 3600) * 1000).getHours();
-        p[Math.min(3, Math.floor(h / 6))] += row.chars;
-      });
-      return {
-        rangeTitle: `最近 ${report.hours.length} 小时`,
-        rangeSubtitle: `${time(report.startTime, true)} – ${time(report.generatedAt, true)}`,
-        total: series.total,
-        activeMinutes: act.activeMinutes,
-        peakMinuteChars: act.peakMinuteChars,
-        longestStreak: act.longestStreakMinutes,
-        plotItems: items,
-        chartTitle:
-          bucketMins < 60
-            ? `每 ${bucketMins} 分钟上屏趋势`
-            : "每小时上屏趋势",
-        periods: history.periods.some((x) => x > 0) ? history.periods : p,
-      };
-    }
-
-    const dayMap = new Map<number, DailyRecord>();
-    for (const d of history.days) dayMap.set(d.dayIndex, d);
-    const startDay = todayIdx - dailyWindow + 1;
-    let sum = { ...EMPTY_COUNTS };
-    let sumActive = 0;
-    let maxPeak = 0;
-    const sumPeriods: [number, number, number, number] = [0, 0, 0, 0];
-    const items: PlotItem[] = [];
-
-    for (let d = startDay; d <= todayIdx; d++) {
-      const rec = dayMap.get(d);
-      const counts = rec?.total ?? EMPTY_COUNTS;
-      if (rec) {
-        sum = addCounts(sum, rec.total);
-        sumActive += rec.activeMinutes;
-        if (rec.peakMinuteChars > maxPeak) maxPeak = rec.peakMinuteChars;
-        for (let k = 0; k < 4; k++) sumPeriods[k] += rec.periods[k];
-      }
-      items.push({
-        key: String(d),
-        axisLabel: dayIndexToShortStr(d),
-        rangeLabel: dayIndexToDateStr(d),
-        counts,
-        activeMinutes: rec?.activeMinutes ?? 0,
-      });
-    }
-    return {
-      rangeTitle: `最近 ${dailyWindow} 天`,
-      rangeSubtitle: `${dayIndexToDateStr(startDay)} – ${dayIndexToDateStr(todayIdx)}`,
-      total: sum,
-      activeMinutes: sumActive,
-      peakMinuteChars: maxPeak,
-      longestStreak: 0,
-      plotItems: items,
-      chartTitle: "每日上屏趋势",
-      periods: sumPeriods,
-    };
-  }, [
-    isDailyRange,
-    dailyWindow,
-    report.bucketMinutes,
-    report.startTime,
-    report.generatedAt,
-    report.hours.length,
-    series,
-    history,
-    todayIdx,
-  ]);
+    shares,
+    activityBySchema,
+  } = useMemo(
+    () => statisticsRange(report, range, filter),
+    [report, range, filter],
+  );
 
   const insight = buildInsight(
     rangeTitle,
@@ -1155,10 +996,16 @@ function Dashboard({
   );
   const avgSpeed =
     activeMinutes > 0 ? Math.round(total.chars / activeMinutes) : 0;
-  const pageTurnPct =
-    hasExtendedChoiceData(total) && total.choices > 0
-      ? ((100 * (total.rankPage ?? 0)) / total.choices).toFixed(1)
-      : null;
+  const { laterPercent } = choiceRanks(total);
+  const options = desktop
+    ? RANGE_OPTIONS
+    : [
+        {
+          key: `${report.hours.length}h` as const,
+          label: `${report.hours.length}h`,
+        },
+        ...RANGE_OPTIONS.filter((option) => !option.hours && report.history),
+      ];
 
   return (
     <>
@@ -1173,13 +1020,12 @@ function Dashboard({
           </div>
           <div className="stats-controls">
             <div className="stats-hours" role="group" aria-label="统计时段">
-              {RANGE_OPTIONS.map((option) => {
-                const blockedInWeb = !desktop && option.hours && option.hours !== report.hours.length;
+              {options.map((option) => {
                 return (
                   <button
                     key={option.key}
                     type="button"
-                    disabled={disabled || Boolean(blockedInWeb)}
+                    disabled={disabled}
                     aria-pressed={range === option.key}
                     onClick={() => onRangeChange(option.key)}
                   >
@@ -1192,6 +1038,7 @@ function Dashboard({
               <select
                 value={selected?.id ?? ""}
                 aria-label="筛选统计方案"
+                disabled={disabled}
                 onChange={(e) => onFilterChange(e.target.value)}
               >
                 <option value="">全部方案</option>
@@ -1201,6 +1048,15 @@ function Dashboard({
                   </option>
                 ))}
               </select>
+            )}
+            {!desktop && (
+              <button
+                className="ghost-button"
+                disabled={disabled}
+                onClick={onExportImage}
+              >
+                <ImageDown size={14} /> 保存图片
+              </button>
             )}
           </div>
         </div>
@@ -1237,16 +1093,22 @@ function Dashboard({
                 : "—"}
             </strong>
             <small>
-              {pageTurnPct !== null
-                ? `翻页率 ${pageTurnPct}%`
+              {laterPercent !== null
+                ? `第 6 位及以后占 ${laterPercent}%`
                 : total.choices > 0
                   ? `${number(total.first)} / ${number(total.choices)}`
                   : "暂无样本"}
             </small>
           </div>
           <div>
-            <span>活跃时长</span>
-            <strong>{formatDuration(activeMinutes)}</strong>
+            <span>
+              {activityBySchema ? "活跃时长（含方案合计）" : "活跃时长"}
+            </span>
+            <strong>
+              {total.chars && !activeMinutes
+                ? "—"
+                : formatDuration(activeMinutes)}
+            </strong>
             <small>
               {avgSpeed > 0
                 ? `均 ${avgSpeed} · 峰 ${peakMinuteChars} 字/分`
@@ -1269,19 +1131,22 @@ function Dashboard({
           首选率仅计单段中文选词
           {total.choices > 0 &&
             `（${number(total.first)} / ${number(total.choices)}）`}
-          。英文直通、粘贴及「以词定字」等可能不计入上屏。
+          。候选位分布仅使用新版样本。英文直通、粘贴及「以词定字」等可能不计入上屏。
+          {activityBySchema &&
+            "部分日期只有各方案汇总，重叠的活跃分钟可能重复计算，峰值取各方案中的最大值。"}
         </p>
       </section>
 
       <DeepInsights
         total={total}
         periods={periods}
-        schemas={report.schemas}
-        selectedSchemaId={selected?.id ?? ""}
+        shares={shares}
         scriptOutdated={Boolean(report.scriptOutdated)}
       />
 
-      <HeatmapCard history={history} generatedAt={report.generatedAt} />
+      {report.history && (
+        <HeatmapCard key={todayIdx} history={history} todayIdx={todayIdx} />
+      )}
     </>
   );
 }
@@ -1345,10 +1210,10 @@ function Manage({
             className="ghost-button"
             disabled={disabled}
             onClick={onExport}
-            title="导出当前时段的全部方案，报告包含本机缓存路径"
+            title={`导出全部方案的 ${report.hours.length} 小时明细、最多 365 天的每日汇总和本机缓存路径`}
           >
             <Download size={14} />
-            导出 JSON
+            导出全部 JSON
           </button>
           <button
             className="ghost-button"
@@ -1433,7 +1298,8 @@ function PrincipleCard({
             后仍可统计。
           </li>
           <li>
-            每个方案维护两个固定大小的循环缓存：<code>stats-&lt;方案&gt;.bin</code>
+            每个方案维护两个固定大小的循环缓存：
+            <code>stats-&lt;方案&gt;.bin</code>
             （按分钟保存 24 小时明细）与 <code>daily-&lt;方案&gt;.bin</code>
             （按天保存最多 365 天汇总与时段分布）。
             <strong>
@@ -1452,8 +1318,9 @@ function PrincipleCard({
                 结尾的文件夹（不进入 OMR 配置备份）。
               </>
             )}
-            「保存图片」生成的卡片仅包含聚合数字，不含本机路径；导出的 JSON
-            包含本机缓存路径、方案名称和分时计数，请谨慎分享。
+            「保存图片」生成的卡片包含方案名称和汇总数据，不含本机路径。导出的
+            JSON 包含本机缓存路径、全部方案的名称、分时计数和最多 365
+            天的每日汇总，请谨慎分享。
           </li>
         </ul>
         {desktop && (
@@ -1501,23 +1368,6 @@ function PrincipleCard({
   );
 }
 
-function validCounts(row: Counts) {
-  return (
-    Array.isArray(row?.lengths) &&
-    row.lengths.length === 4 &&
-    [
-      row.chars,
-      row.han,
-      row.letters,
-      row.digits,
-      row.first,
-      row.choices,
-      row.commits,
-      ...row.lengths,
-    ].every((n) => Number.isSafeInteger(n) && n >= 0)
-  );
-}
-
 async function request(
   path: string,
   action: Action | "report",
@@ -1543,31 +1393,7 @@ async function request(
       "请在桌面应用中管理输入统计。Web 预览可读取 CLI 导出的 input-statistics.json。",
     );
   const data = (await response.json()) as Report;
-  if (
-    !validCounts(data?.total) ||
-    !Number.isFinite(data.startTime) ||
-    !Number.isFinite(data.generatedAt) ||
-    (data.cacheDir !== undefined && typeof data.cacheDir !== "string") ||
-    (data.cacheBytes !== undefined &&
-      (!Number.isSafeInteger(data.cacheBytes) || data.cacheBytes < 0)) ||
-    !Array.isArray(data.hours) ||
-    !data.hours.length ||
-    data.hours.length > 24 ||
-    !data.hours.every(validCounts) ||
-    !Array.isArray(data.schemas) ||
-    !data.schemas.every(
-      (s) =>
-        typeof s?.name === "string" &&
-        typeof s.id === "string" &&
-        (!s.enabled ||
-          (validCounts(s.total) &&
-            Array.isArray(s.hours) &&
-            s.hours.length === data.hours.length &&
-            s.hours.every(validCounts))),
-    ) ||
-    !Array.isArray(data.notices) ||
-    !data.notices.every((n) => typeof n === "string")
-  )
+  if (!validReport(data))
     throw new Error(
       "预览报告格式有误，请使用 CLI 的 --stats 和 --json 重新生成。",
     );
@@ -1600,7 +1426,13 @@ export function InputStatistics({
     setMessage("");
     void request(path, "report", [], hours)
       .then((r) => {
-        if (!cancelled) setReport(r);
+        if (cancelled) return;
+        setReport(r);
+        if (!desktop) {
+          setRange((prev) =>
+            r.history && prev.endsWith("d") ? prev : `${r.hours.length}h`,
+          );
+        }
       })
       .catch((e) => {
         if (!cancelled) {
@@ -1614,7 +1446,7 @@ export function InputStatistics({
     return () => {
       cancelled = true;
     };
-  }, [path, hours, revision, busy]);
+  }, [path, hours, revision, busy, desktop]);
 
   function handleRangeChange(next: RangeKey) {
     setRange(next);
@@ -1677,62 +1509,29 @@ export function InputStatistics({
     setError("");
     setMessage("");
     try {
-      const enabled = report.schemas.filter((s) => s.enabled);
-      const selected = enabled.find((s) => s.id === filter);
-      const series = selected ?? report;
-      const history = series.history ?? EMPTY_HISTORY;
-      const isDaily = range === "7d" || range === "30d";
-      const daysWin = range === "7d" ? 7 : 30;
-      const todayIdx = localDayIndex(new Date(report.generatedAt * 1000));
-
-      let total = series.total;
-      let activeMinutes = series.activity?.activeMinutes ?? 0;
-      let peakMinuteChars = series.activity?.peakMinuteChars ?? 0;
-      let longestStreak = series.activity?.longestStreakMinutes ?? 0;
-      let title = `最近 ${report.hours.length} 小时`;
-      let subtitle = `${time(report.startTime, true)} – ${time(report.generatedAt, true)}`;
-      let bars: { label: string; value: number }[] = [];
-
-      if (isDaily) {
-        const dayMap = new Map<number, DailyRecord>();
-        for (const d of history.days) dayMap.set(d.dayIndex, d);
-        const startDay = todayIdx - daysWin + 1;
-        total = { ...EMPTY_COUNTS };
-        activeMinutes = 0;
-        peakMinuteChars = 0;
-        longestStreak = 0;
-        title = `最近 ${daysWin} 天`;
-        subtitle = `${dayIndexToDateStr(startDay)} – ${dayIndexToDateStr(todayIdx)}`;
-        for (let d = startDay; d <= todayIdx; d++) {
-          const rec = dayMap.get(d);
-          if (rec) {
-            total = addCounts(total, rec.total);
-            activeMinutes += rec.activeMinutes;
-            if (rec.peakMinuteChars > peakMinuteChars)
-              peakMinuteChars = rec.peakMinuteChars;
-          }
-          bars.push({
-            label: dayIndexToShortStr(d),
-            value: rec?.total.chars ?? 0,
-          });
-        }
-      } else {
-        const bucketMins = report.bucketMinutes ?? 60;
-        const buckets =
-          series.buckets && series.buckets.length > 0
-            ? series.buckets
-            : series.hours;
-        bars = buckets.map((row, i) => ({
-          label: time(report.startTime + i * bucketMins * 60),
-          value: row.chars,
-        }));
-      }
-
+      const {
+        enabled,
+        selected,
+        history,
+        rangeTitle: title,
+        rangeSubtitle: subtitle,
+        total,
+        activeMinutes,
+        peakMinuteChars,
+        longestStreak,
+        plotItems,
+        activityBySchema,
+      } = statisticsRange(report, range, filter);
+      const bars = plotItems.map((item) => ({
+        label: item.axisLabel,
+        value: item.counts.chars,
+      }));
+      const { laterPercent } = choiceRanks(total);
       const avgSpeed =
         activeMinutes > 0 ? Math.round(total.chars / activeMinutes) : 0;
       const dark =
         document.documentElement.getAttribute("data-theme") === "dark";
-      const pngBytes = await renderStatisticsCardPng({
+      const png = await renderStatisticsCardPng({
         title,
         subtitle,
         schemaLabel: selected
@@ -1768,15 +1567,18 @@ export function InputStatistics({
               ? `${((100 * total.first) / total.choices).toFixed(1)}%`
               : "—",
             sub:
-              hasExtendedChoiceData(total) && total.choices > 0
-                ? `翻页率 ${((100 * (total.rankPage ?? 0)) / total.choices).toFixed(1)}%`
+              laterPercent !== null
+                ? `第 6 位及以后占 ${laterPercent}%`
                 : total.choices > 0
                   ? `${number(total.first)} / ${number(total.choices)}`
                   : "暂无样本",
           },
           {
-            label: "活跃时长",
-            value: formatDuration(activeMinutes),
+            label: activityBySchema ? "活跃时长（含方案合计）" : "活跃时长",
+            value:
+              total.chars && !activeMinutes
+                ? "—"
+                : formatDuration(activeMinutes),
             sub:
               avgSpeed > 0
                 ? `均 ${avgSpeed} · 峰 ${peakMinuteChars} 字/分`
@@ -1789,7 +1591,9 @@ export function InputStatistics({
           color: s.hex,
         })),
         bars,
-        footerLeft: `连续活跃 ${history.streakDays} 天 · 历史累计 ${compactAxis(history.allTimeChars)} 字`,
+        footerLeft: report.history
+          ? `连续活跃 ${history.streakDays} 天 · 近 365 天累计 ${compactAxis(history.allTimeChars)} 字`
+          : "",
         footerRight: "Oh My Rime · mintimate.cc",
         dark,
       });
@@ -1797,17 +1601,16 @@ export function InputStatistics({
       if (desktop) {
         const saved = await invoke<string | null>(
           "export_input_statistics_image",
-          { bytes: Array.from(pngBytes) },
+          await png.arrayBuffer(),
         );
         if (saved) setMessage(`统计卡片已保存至 ${saved}`);
       } else {
-        const blob = new Blob([pngBytes.slice().buffer], { type: "image/png" });
-        const url = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(png);
         const a = document.createElement("a");
         a.href = url;
         a.download = "omr-input-statistics.png";
         a.click();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         setMessage("统计卡片已下载。");
       }
     } catch (e) {
@@ -1840,11 +1643,11 @@ export function InputStatistics({
           {message}
         </p>
       )}
-      {desktop && report?.scriptOutdated && (
+      {desktop && !busy && report?.scriptOutdated && (
         <div role="status" className="stats-notice stats-upgrade-banner">
           <ArrowUpCircle size={16} />
           <span>
-            检测到旧版统计脚本：一键升级后可解锁按天历史热力图、候选翻页率、词源占比与标点/Emoji
+            检测到旧版统计脚本：一键升级后可解锁按天历史热力图、候选位分布、词源占比与标点/Emoji
             细分（保留现有数据）。
           </span>
           <button
@@ -1891,6 +1694,7 @@ export function InputStatistics({
             )}
             <Dashboard
               report={report}
+              onExportImage={exportCardImage}
               range={range}
               onRangeChange={handleRangeChange}
               filter={filter}

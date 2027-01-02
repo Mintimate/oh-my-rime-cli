@@ -40,7 +40,8 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
-.input-stats :is(.stats-setup, .stats-report, .stats-subcard, .stats-heatmap-card) {
+.input-stats
+  :is(.stats-setup, .stats-report, .stats-subcard, .stats-heatmap-card) {
   padding: 20px 22px;
 }
 .input-stats
@@ -276,6 +277,8 @@
 }
 .stats-controls {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
@@ -357,6 +360,7 @@
 }
 .stats-values strong {
   display: block;
+  overflow-wrap: anywhere;
   font-size: clamp(17px, 3cqi, 24px);
   line-height: 1.25;
   letter-spacing: -0.03em;
@@ -639,6 +643,7 @@
 /* Heatmap card */
 .stats-heatmap-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .stats-heat-scale {
@@ -654,7 +659,7 @@
 }
 .stats-heatmap-scroll {
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding: 3px;
 }
 .stats-heatmap-months {
   display: flex;
@@ -861,7 +866,8 @@
 }
 
 @container (max-width: 665px) {
-  .input-stats :is(.stats-setup, .stats-report, .stats-subcard, .stats-heatmap-card) {
+  .input-stats
+    :is(.stats-setup, .stats-report, .stats-subcard, .stats-heatmap-card) {
     padding: 15px;
   }
   .stats-plot:has(button:nth-of-type(13)) button:nth-of-type(4n + 3) small {

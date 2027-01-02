@@ -48,7 +48,7 @@ function roundRect(
 
 export async function renderStatisticsCardPng(
   payload: StatisticsCardPayload,
-): Promise<Uint8Array> {
+): Promise<Blob> {
   const width = 1040;
   const height = 640;
   const dpr = 2;
@@ -93,7 +93,11 @@ export async function renderStatisticsCardPng(
 
   ctx.fillStyle = muted;
   ctx.font = `400 13px ${font}`;
-  ctx.fillText(`${payload.subtitle}  ·  ${payload.schemaLabel}`, 60, 132);
+  const schemaLabel =
+    payload.schemaLabel.length > 72
+      ? Array.from(payload.schemaLabel.slice(0, 72)).slice(0, 60).join("") + "…"
+      : payload.schemaLabel;
+  ctx.fillText(`${payload.subtitle}  ·  ${schemaLabel}`, 60, 132, width - 120);
 
   // Privacy badge
   const badgeText = "仅本机统计 · 不含原文";
@@ -111,7 +115,7 @@ export async function renderStatisticsCardPng(
   ctx.fill();
   ctx.fillStyle = text;
   ctx.font = `500 13px ${font}`;
-  ctx.fillText(payload.insight.slice(0, 76), 76, 174);
+  ctx.fillText(payload.insight, 76, 174, width - 152);
 
   // KPI grid (4 columns)
   const kpiTop = 206;
@@ -129,11 +133,11 @@ export async function renderStatisticsCardPng(
 
     ctx.fillStyle = text;
     ctx.font = `700 28px ${font}`;
-    ctx.fillText(kpi.value, x + 16, kpiTop + 64);
+    ctx.fillText(kpi.value, x + 16, kpiTop + 64, kpiW - 32);
 
     ctx.fillStyle = muted;
     ctx.font = `400 11px ${font}`;
-    ctx.fillText(kpi.sub.slice(0, 26), x + 16, kpiTop + 86);
+    ctx.fillText(kpi.sub, x + 16, kpiTop + 86, kpiW - 32);
   });
 
   // Composition bar
@@ -234,11 +238,10 @@ export async function renderStatisticsCardPng(
   const rightW = ctx.measureText(payload.footerRight).width;
   ctx.fillText(payload.footerRight, width - 60 - rightW, height - 50);
 
-  const blob = await new Promise<Blob>((resolve, reject) => {
+  return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error("生成 PNG 失败"))),
       "image/png",
     );
   });
-  return new Uint8Array(await blob.arrayBuffer());
 }

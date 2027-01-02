@@ -93,11 +93,30 @@ async fn export_input_statistics(
     .map_err(|e| format!("导出任务异常（{e}）"))?
 }
 
-#[tauri::command]
-async fn export_input_statistics_image(bytes: Vec<u8>) -> Result<Option<String>, String> {
-    if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 {
-        return Err("导出图片数据异常".into());
+fn statistics_png(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    use serde::Deserialize;
+    use tauri::ipc::InvokeBody;
+    const LIMIT: usize = 10 * 1024 * 1024;
+    const INVALID: &str = "导出图片数据异常";
+    let bytes = match body {
+        InvokeBody::Raw(bytes) if bytes.len() <= LIMIT => bytes.clone(),
+        // WebViews that block the custom IPC protocol fall back to postMessage.
+        InvokeBody::Json(value @ serde_json::Value::Array(items)) if items.len() <= LIMIT => {
+            Vec::<u8>::deserialize(value).map_err(|_| INVALID)?
+        }
+        _ => return Err(INVALID.into()),
+    };
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(INVALID.into());
     }
+    Ok(bytes)
+}
+
+#[tauri::command]
+async fn export_input_statistics_image(
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, String> {
+    let bytes = statistics_png(request.body())?;
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::Write;
         let Some(path) = rfd::FileDialog::new()
@@ -236,6 +255,17 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Oh My Rime");
+}
+
+#[test]
+fn statistics_png_accepts_binary_and_postmessage_transports() {
+    use tauri::ipc::InvokeBody;
+    let png = include_bytes!("../icons/128x128.png").to_vec();
+    let json = InvokeBody::Json(serde_json::json!(png));
+    assert_eq!(statistics_png(&json).unwrap(), png);
+    assert_eq!(statistics_png(&InvokeBody::Raw(png.clone())).unwrap(), png);
+    assert!(statistics_png(&InvokeBody::Json(serde_json::json!([256]))).is_err());
+    assert!(statistics_png(&InvokeBody::Raw(b"invalid".to_vec())).is_err());
 }
 
 #[test]
