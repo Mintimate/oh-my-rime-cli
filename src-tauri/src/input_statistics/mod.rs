@@ -255,7 +255,7 @@ fn schemas(store: &Store, notices: &mut Vec<String>) -> Vec<Schema> {
         }
         schemas.push(Schema {
             name: built.schema.name.unwrap_or_else(|| id.clone()),
-            patched: store.is_patched(&id),
+            patched: false,
             id,
             deployed: built
                 .engine
@@ -635,7 +635,7 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
                     id: id.clone(),
                     name: id.clone(),
                     deployed: false,
-                    patched: store.is_patched(&id),
+                    patched: false,
                     enabled: true,
                     hours: vec![],
                     buckets: vec![],
@@ -647,6 +647,7 @@ fn inspect(store: &Store, hours: usize, now: i64) -> Result<Report, String> {
             });
         let schema = &mut report.schemas[index];
         schema.enabled = true;
+        schema.patched = store.is_patched(&id);
         schema.hours.resize(hours, Counts::default());
         schema.buckets.resize(bucket_count, Counts::default());
 
@@ -759,7 +760,7 @@ pub fn run(target: &str, action: Action, ids: Vec<String>, hours: usize) -> Resu
                 return Err("请明确选择需要统计的已部署方案".into());
             }
             if state.status != Status::Off {
-                return Err("已安装统计扩展，请使用恢复统计或卸载后重新选择方案".into());
+                return Err("已安装统计扩展，请使用「管理方案」或 --configure 更改统计方案".into());
             }
             let available = schemas(&store, &mut Vec::new());
             for (i, id) in ids.iter().enumerate() {
@@ -787,13 +788,25 @@ pub fn run(target: &str, action: Action, ids: Vec<String>, hours: usize) -> Resu
                     if ids.is_empty() || ids.len() > 128 {
                         return Err("请至少保留一个统计方案（如需全部关闭请使用卸载）".into());
                     }
-                    let available = schemas(&store, &mut Vec::new());
+                    let mut available = None;
                     for (i, id) in ids.iter().enumerate() {
-                        if ids[..i].contains(id) {
-                            return Err("所选方案存在重复".into());
+                        // Control and case-insensitive filesystems must agree on identity.
+                        if !valid_id(id)
+                            || ids[..i].iter().any(|prev| prev.eq_ignore_ascii_case(id))
+                            || state
+                                .ids
+                                .iter()
+                                .any(|old| old != id && old.eq_ignore_ascii_case(id))
+                        {
+                            return Err("所选方案 ID 无效、重复或与已有方案仅大小写不同".into());
                         }
-                        if !state.ids.contains(id) && !available.iter().any(|s| s.id == *id) {
-                            return Err("所选方案未部署，请重新部署后再试".into());
+                        if state.ids.contains(id) {
+                            continue;
+                        }
+                        let available =
+                            available.get_or_insert_with(|| schemas(&store, &mut Vec::new()));
+                        if !available.iter().any(|s| s.id == *id && !s.deployed) {
+                            return Err(format!("{id} 未部署或已有统计处理器，请重新部署后再试"));
                         }
                     }
                     store.configure(state, ids)?;

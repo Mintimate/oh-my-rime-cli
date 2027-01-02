@@ -31,6 +31,21 @@ fn created() -> String {
     format!("{CREATED}  {}\n", entry(false))
 }
 
+fn mentions_processor(text: &str) -> bool {
+    text.lines()
+        .any(|line| !line.trim_start().starts_with('#') && line.contains(PROCESSOR))
+}
+
+pub(super) fn installed(text: &str) -> bool {
+    // A comment, a value elsewhere or an unmarked user entry isn't our patch.
+    let block = entry(false);
+    let flow = entry(true);
+    text.lines().any(|line| {
+        let line = line.trim_start_matches(' ');
+        line == block || line == flow
+    }) && parse(text).is_ok_and(|doc| doc["patch"][KEY].as_str() == Some(PROCESSOR))
+}
+
 // Find the last line of a top-level patch mapping. Appending after existing
 // processor replacements matters: Rime applies patch operations in order.
 fn location(text: &str) -> Result<(usize, usize, bool), &'static str> {
@@ -70,10 +85,28 @@ fn location(text: &str) -> Result<(usize, usize, bool), &'static str> {
 }
 
 pub(super) fn install(original: Option<&str>) -> Result<String, &'static str> {
+    insert(original, false)
+}
+
+pub(super) fn repair(original: Option<&str>) -> Result<String, &'static str> {
+    if let Some(text) = original.filter(|s| installed(s)) {
+        return Ok(text.to_owned());
+    }
+    insert(original, true)
+}
+
+fn insert(original: Option<&str>, repair: bool) -> Result<String, &'static str> {
     let Some(text) = original else {
         return Ok(created());
     };
-    if text.contains(PROCESSOR) || text.contains(TAG) {
+    // Removing just the processor line leaves our generated patch header.
+    // Only restore that exact header on an already enrolled schema.
+    let orphan = repair
+        && text.matches(TAG).count() == 1
+        && text
+            .lines()
+            .any(|line| line == CREATED.trim_end() || line == ADDED);
+    if mentions_processor(text) || (text.contains(TAG) && !orphan) {
         return Err("已存在同名统计处理器或标记");
     }
     let mut expected = parse(text)?;
@@ -100,14 +133,30 @@ pub(super) fn install(original: Option<&str>) -> Result<String, &'static str> {
         patched.insert_str(at, &format!("{nl}{ADDED}{nl}  {}", entry(false)));
     }
     expected["patch"][KEY] = json!(PROCESSOR);
-    if parse(&patched)? != expected || uninstall(&patched)?.as_deref() != Some(text) {
+    // A header already present before repair must survive the inverse check.
+    if parse(&patched)? != expected || strip_entry(&patched, orphan)?.as_deref() != Some(text) {
         return Err(UNSUPPORTED);
     }
     Ok(patched)
 }
 
+pub(super) fn remove(text: &str) -> Result<Option<String>, &'static str> {
+    if mentions_processor(text) {
+        return uninstall(text);
+    }
+    if text.contains(TAG) {
+        // Reconstruct a missing entry in memory so normal inverse checks apply.
+        return uninstall(&repair(Some(text))?);
+    }
+    Ok(Some(text.to_owned()))
+}
+
 pub(super) fn uninstall(text: &str) -> Result<Option<String>, &'static str> {
-    if text == created() {
+    strip_entry(text, false)
+}
+
+fn strip_entry(text: &str, keep_header: bool) -> Result<Option<String>, &'static str> {
+    if !keep_header && text == created() {
         return Ok(None);
     }
     let mut expected = parse(text)?;
@@ -136,7 +185,7 @@ pub(super) fn uninstall(text: &str) -> Result<Option<String>, &'static str> {
         right
     };
     let mut output = format!("{prefix}{right}");
-    if map.is_empty() && prefix.ends_with(ADDED) {
+    if !keep_header && map.is_empty() && prefix.ends_with(ADDED) {
         let old = prefix.strip_suffix(ADDED).unwrap();
         let old = old
             .strip_suffix("\r\n")
@@ -148,11 +197,16 @@ pub(super) fn uninstall(text: &str) -> Result<Option<String>, &'static str> {
         if map.is_empty() && !flow {
             expected["patch"] = Value::Null;
         }
-        for header in [CREATED.trim_end(), ADDED] {
-            output = output.replacen(header, "patch:", 1);
+        if !keep_header {
+            for header in [CREATED.trim_end(), ADDED] {
+                output = output.replacen(header, "patch:", 1);
+            }
         }
     }
-    if parse(&output)? != expected || output.contains(PROCESSOR) || output.contains(TAG) {
+    if parse(&output)? != expected
+        || mentions_processor(&output)
+        || (!keep_header && output.contains(TAG))
+    {
         return Err(MODIFIED);
     }
     Ok(Some(output))

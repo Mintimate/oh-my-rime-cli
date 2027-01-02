@@ -125,6 +125,20 @@ fn replace(path: &Path, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<(
     write().map_err(|e| format!("写入 {} 失败（{e}）", path.display()))
 }
 
+enum PatchAction {
+    Install,
+    Repair,
+    Remove,
+}
+
+#[derive(Clone, Copy)]
+enum CounterAction {
+    Add,
+    Keep,
+    Clear,
+    Remove,
+}
+
 struct Change {
     path: PathBuf,
     before: Option<Vec<u8>>,
@@ -237,7 +251,14 @@ impl Store {
     }
 
     fn counter(&self, id: &str) -> Result<Vec<u8>, String> {
-        let bytes = read(&self.path(id), CAPACITY)?.ok_or_else(|| format!("{id} 缺少统计文件"))?;
+        self.minute_counter(id)?
+            .ok_or_else(|| format!("{id} 缺少统计文件"))
+    }
+
+    fn minute_counter(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(bytes) = read(&self.path(id), CAPACITY)? else {
+            return Ok(None);
+        };
         if bytes.len() < HEADER.len()
             || !bytes.starts_with(b"OMR1\n")
             || bytes[HEADER.len() - 1] != b'\n'
@@ -245,7 +266,7 @@ impl Store {
         {
             return Err(format!("{id} 的统计文件格式无效"));
         }
-        Ok(bytes)
+        Ok(Some(bytes))
     }
 
     fn daily_counter(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
@@ -281,11 +302,10 @@ impl Store {
         read(&self.root.join(format!("{id}.custom.yaml")), TEXT_LIMIT)
             .ok()
             .flatten()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .is_some_and(|text| text.contains(patch::PROCESSOR))
+            .is_some_and(|bytes| std::str::from_utf8(&bytes).is_ok_and(patch::installed))
     }
 
-    fn patch(&self, id: &str, install: bool) -> Result<Change, String> {
+    fn patch(&self, id: &str, action: PatchAction) -> Result<Change, String> {
         let path = self.root.join(format!("{id}.custom.yaml"));
         let before = read(&path, TEXT_LIMIT)?;
         let text = before
@@ -293,18 +313,10 @@ impl Store {
             .map(std::str::from_utf8)
             .transpose()
             .map_err(|_| format!("{id}.custom.yaml 需要 UTF-8 编码"))?;
-        let edited = if install {
-            patch::install(text).map(Some)
-        } else {
-            match text {
-                Some(s)
-                    if s.contains("omr_input_statistics")
-                        || s.contains("# OMR input statistics") =>
-                {
-                    patch::uninstall(s)
-                }
-                _ => Ok(text.map(str::to_owned)),
-            }
+        let edited = match action {
+            PatchAction::Install => patch::install(text).map(Some),
+            PatchAction::Repair => patch::repair(text).map(Some),
+            PatchAction::Remove => text.map_or(Ok(None), patch::remove),
         }
         .map_err(|e| format!("{id}.custom.yaml：{e}"))?;
         if edited.as_ref().is_some_and(|s| s.len() > TEXT_LIMIT) {
@@ -375,7 +387,7 @@ impl Store {
             after: Some(SCRIPT.to_vec()),
         }];
         for id in &ids {
-            changes.push(self.patch(id, true)?);
+            changes.push(self.patch(id, PatchAction::Install)?);
             changes.push(Change {
                 path: self.path(id),
                 before: None,
@@ -458,70 +470,106 @@ impl Store {
         apply(&changes)
     }
 
-    pub fn configure(&self, mut state: Control, ids: Vec<String>) -> Result<(), String> {
+    fn plan_counters(
+        &self,
+        id: &str,
+        action: CounterAction,
+        changes: &mut Vec<Change>,
+    ) -> Result<(), String> {
+        for (path, before) in [
+            (self.path(id), self.minute_counter(id)?),
+            (self.daily_path(id), self.daily_counter(id)?),
+        ] {
+            match (action, before.is_some()) {
+                (CounterAction::Add, true) => {
+                    return Err(format!(
+                        "{} 已存在，无法接管未启用方案的统计文件",
+                        path.display()
+                    ));
+                }
+                (CounterAction::Keep, true) | (CounterAction::Remove, false) => continue,
+                _ => {}
+            }
+            changes.push(Change {
+                path,
+                before,
+                after: (!matches!(action, CounterAction::Remove)).then(|| HEADER.to_vec()),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn configure(&self, state: Control, ids: Vec<String>) -> Result<(), String> {
         if self.script_outdated().is_none() {
             return Err("统计脚本缺失或已改动，请检查 lua/omr_input_statistics.lua".into());
         }
-        let resume = state.status == Status::Active;
-        if resume {
-            self.switch(&mut state, Status::Paused)?;
-        }
+
+        // Preflight every path before pausing. A rejected edit must leave the
+        // previous selection, recording state and both sets of counters intact.
         let mut changes = Vec::new();
-        for old_id in &state.ids {
-            if !ids.contains(old_id) {
-                let change = self.patch(old_id, false)?;
-                if change.before != change.after {
-                    changes.push(change);
-                }
-                let path = self.path(old_id);
-                if path.try_exists().map_err(|e| e.to_string())? {
-                    let before = self.counter(old_id)?;
-                    changes.push(Change {
-                        path,
-                        before: Some(before),
-                        after: None,
-                    });
-                }
-                let daily = self.daily_path(old_id);
-                if let Some(daily_before) = self.daily_counter(old_id)? {
-                    changes.push(Change {
-                        path: daily,
-                        before: Some(daily_before),
-                        after: None,
-                    });
-                }
-            }
-        }
         for id in &ids {
-            if !self.is_patched(id) {
-                changes.push(self.patch(id, true)?);
+            let retained = state.ids.contains(id);
+            let patch = self.patch(
+                id,
+                if retained {
+                    PatchAction::Repair
+                } else {
+                    PatchAction::Install
+                },
+            )?;
+            if patch.before != patch.after {
+                changes.push(patch);
             }
-            let path = self.path(id);
-            if !path.try_exists().map_err(|e| e.to_string())? {
-                changes.push(Change {
-                    path,
-                    before: None,
-                    after: Some(HEADER.to_vec()),
-                });
-            }
-            let daily = self.daily_path(id);
-            if !daily.try_exists().map_err(|e| e.to_string())? {
-                changes.push(Change {
-                    path: daily,
-                    before: None,
-                    after: Some(HEADER.to_vec()),
-                });
-            }
+            let action = if retained {
+                CounterAction::Keep
+            } else {
+                CounterAction::Add
+            };
+            self.plan_counters(id, action, &mut changes)?;
         }
-        let next_control = Control {
-            status: if resume { Status::Active } else { state.status },
+        for old_id in state.ids.iter().filter(|id| !ids.contains(id)) {
+            let patch = self.patch(old_id, PatchAction::Remove)?;
+            if patch.before != patch.after {
+                changes.push(patch);
+            }
+            self.plan_counters(old_id, CounterAction::Remove, &mut changes)?;
+        }
+        if changes.is_empty()
+            && ids.len() == state.ids.len()
+            && ids.iter().all(|id| state.ids.contains(id))
+        {
+            return Ok(());
+        }
+
+        // Include the pause in the same rollback sequence as file changes.
+        // The final compare-and-replace publishes the new consent list last.
+        let control = self.data.join("control");
+        let original = state.bytes();
+        let paused = Control {
+            status: Status::Paused,
+            ids: state.ids,
+        }
+        .bytes();
+        if state.status == Status::Active {
+            changes.insert(
+                0,
+                Change {
+                    path: control.clone(),
+                    before: Some(original),
+                    after: Some(paused.clone()),
+                },
+            );
+        }
+        let next = Control {
+            status: state.status,
             ids,
-        };
-        if next_control.bytes() != state.bytes() {
+        }
+        .bytes();
+        if paused != next {
             changes.push(Change {
-                path: self.data.join("control"),
-                before: Some(state.bytes()),
-                after: Some(next_control.bytes()),
+                path: control,
+                before: Some(paused),
+                after: Some(next),
             });
         }
         apply(&changes)
@@ -562,33 +610,17 @@ impl Store {
         }
         for id in &state.ids {
             if uninstall {
-                let change = self.patch(id, false)?;
+                let change = self.patch(id, PatchAction::Remove)?;
                 if change.before != change.after {
                     changes.push(change);
                 }
             }
-            let path = self.path(id);
-            let before = if path.try_exists().map_err(|e| e.to_string())? {
-                Some(self.counter(id)?)
+            let action = if uninstall {
+                CounterAction::Remove
             } else {
-                None
+                CounterAction::Clear
             };
-            if before.is_some() || !uninstall {
-                changes.push(Change {
-                    path,
-                    before,
-                    after: (!uninstall).then(|| HEADER.to_vec()),
-                });
-            }
-            let daily = self.daily_path(id);
-            let daily_before = self.daily_counter(id)?;
-            if daily_before.is_some() || !uninstall {
-                changes.push(Change {
-                    path: daily,
-                    before: daily_before,
-                    after: (!uninstall).then(|| HEADER.to_vec()),
-                });
-            }
+            self.plan_counters(id, action, &mut changes)?;
         }
         if uninstall {
             changes.push(Change {

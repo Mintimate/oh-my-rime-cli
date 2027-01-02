@@ -518,6 +518,131 @@ fn configure_repairs_missing_patch_and_adds_or_removes_schemas_preserving_data()
 }
 
 #[test]
+fn configure_conflict_keeps_the_active_selection_and_history() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    f.row("a", 1440, "2 2 0 0 0 1 0 0 1 1");
+    f.daily("a", 20000, DAILY_SAMPLE);
+    let previous = fs::read(f.data.join("daily-a.bin")).unwrap();
+    let patch = fs::read(f.root.join("a.custom.yaml")).unwrap();
+    fs::write(f.root.join("b.custom.yaml"), "patch: [invalid").unwrap();
+    assert!(f.op(Action::Configure, &["b"]).is_err());
+    let r = f.report(24, 1440);
+    assert_eq!(r.status, Status::Active);
+    assert!(r.schemas[0].enabled && !r.schemas[1].enabled);
+    assert_eq!(r.total.chars, 2);
+    assert_eq!(fs::read(f.data.join("daily-a.bin")).unwrap(), previous);
+    assert_eq!(fs::read(f.root.join("a.custom.yaml")).unwrap(), patch);
+    assert!(!f.data.join("stats-b.bin").exists());
+}
+
+#[test]
+fn configure_rejects_unowned_counters_and_existing_processors() {
+    for file in ["stats-b.bin", "daily-b.bin"] {
+        let f = Fixture::new();
+        f.op(Action::Enable, &["a"]).unwrap();
+        let orphan = f.data.join(file);
+        fs::copy(f.data.join("stats-a.bin"), &orphan).unwrap();
+        assert!(f.op(Action::Configure, &["a", "b"]).is_err());
+        assert!(orphan.exists());
+        assert!(!f.root.join("b.custom.yaml").exists());
+        assert_eq!(f.report(24, 1440).status, Status::Active);
+    }
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    fs::write(
+        f.root.join("build/b.schema.yaml"),
+        format!(
+            "schema: {{schema_id: b}}\nengine: {{processors: [\"{}\"]}}",
+            patch::PROCESSOR
+        ),
+    )
+    .unwrap();
+    assert!(f.op(Action::Configure, &["a", "b"]).is_err());
+    assert!(!f.root.join("b.custom.yaml").exists());
+}
+
+#[test]
+fn configure_ignores_commented_processors_and_refuses_foreign_entries() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    let yaml = f.root.join("a.custom.yaml");
+    let comment = format!("# {}\npatch:\n  menu/page_size: 8\n", patch::PROCESSOR);
+    fs::write(&yaml, &comment).unwrap();
+    assert!(!f.report(24, 1440).schemas[0].patched);
+    assert!(f.op(Action::Configure, &["a"]).unwrap().schemas[0].patched);
+    let unmarked = format!(
+        "patch:\n  \"engine/processors/@next\": \"{}\"\n",
+        patch::PROCESSOR
+    );
+    fs::write(&yaml, &unmarked).unwrap();
+    assert!(!f.report(24, 1440).schemas[0].patched);
+    assert!(f.op(Action::Configure, &["a"]).is_err());
+    assert_eq!(fs::read_to_string(yaml).unwrap(), unmarked);
+    assert_eq!(f.report(24, 1440).status, Status::Active);
+}
+
+#[test]
+fn configure_repairs_only_the_missing_entry_and_keeps_pause_state() {
+    for original in [
+        None,
+        Some("other: yes\r\n"),
+        Some("patch:\n  menu/page_size: 4\n"),
+    ] {
+        let f = Fixture::new();
+        let yaml = f.root.join("a.custom.yaml");
+        if let Some(text) = original {
+            fs::write(&yaml, text).unwrap();
+        }
+        f.op(Action::Enable, &["a"]).unwrap();
+        f.op(Action::Pause, &[]).unwrap();
+        let installed = fs::read_to_string(&yaml).unwrap();
+        let broken: String = installed
+            .split_inclusive('\n')
+            .filter(|line| !line.contains(patch::PROCESSOR))
+            .collect();
+        fs::write(&yaml, broken).unwrap();
+        let result = f.op(Action::Configure, &["a", "b"]).unwrap();
+        assert_eq!(result.status, Status::Paused);
+        assert_eq!(fs::read_to_string(&yaml).unwrap(), installed);
+        f.op(Action::Configure, &["b"]).unwrap();
+        assert_eq!(fs::read_to_string(yaml).ok().as_deref(), original);
+        assert!(!f.data.join("daily-a.bin").exists());
+    }
+}
+
+#[test]
+fn configure_does_not_accept_case_aliases_after_a_schema_rename() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    fs::write(
+        f.root.join("build/default.yaml"),
+        "schema_list: [{schema: A}]",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("build/A.schema.yaml"),
+        "schema: {schema_id: A}\nengine: {processors: [selector]}",
+    )
+    .unwrap();
+    for ids in [vec!["a", "A"], vec!["A"]] {
+        assert!(f.op(Action::Configure, &ids).is_err());
+        assert_eq!(f.op(Action::Report, &[]).unwrap().status, Status::Active);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn configure_refuses_linked_counters() {
+    let f = Fixture::new();
+    f.op(Action::Enable, &["a"]).unwrap();
+    std::os::unix::fs::symlink(f.data.join("stats-a.bin"), f.data.join("stats-b.bin")).unwrap();
+    assert!(f.op(Action::Configure, &["a", "b"]).is_err());
+    assert!(!f.root.join("b.custom.yaml").exists());
+    assert!(f.data.join("stats-b.bin").is_symlink());
+}
+
+#[test]
 fn names_are_safe() {
     assert!(valid_id("double_pinyin_flypy"));
     assert!(!valid_id("../escape"));
